@@ -6,7 +6,7 @@ import NamePicker from './NamePicker'
 import NoteCell from './NoteCell'
 import {
   addBtnCls, addRowCls, bandCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls,
-  tableCls, theadCls, isEnterSubmit,
+  tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { cx } from './ui'
@@ -188,7 +188,7 @@ function Cells({
 
   return (
     <>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(draft.person_name.trim() === '')}>
         <NamePicker
           value={draft.person_name}
           people={people}
@@ -321,7 +321,7 @@ function Row({
   }, 0)
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className={rowCls}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{sr}</td>
       {kind === 'behaviour' && (
         <td className={first ? idxCell : cx(cellCls, 'text-center')}>
@@ -392,11 +392,12 @@ function AddRow({
       })
       setDraft(blank())
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { saving.current = false }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
       {kind === 'behaviour' && <td className={cellCls} />}
       <Cells

@@ -4,7 +4,7 @@ import { PerformerBadge } from '../lib/performers'
 import { SALARY_HOLD_STATUSES, salaryHoldStatus } from '../lib/staff'
 import type { StaffMember, StaffSalaryHold } from '../types'
 import {
-  addBtnCls, addRowCls, cellCls, dateFieldCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, isEnterSubmit,
+  addBtnCls, addRowCls, cellCls, dateFieldCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { EmptyState, cx } from './ui'
@@ -119,7 +119,7 @@ function Cells({
 
   return (
     <>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(draft.staff_id === '')}>
         <div className="flex items-center gap-1">
           <select
             value={draft.staff_id}
@@ -217,7 +217,7 @@ function Row({
   }, 0)
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className={rowCls}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{sr}</td>
       <Cells draft={draft} onDraft={setDraft} staff={staff} onPick={(over) => save(over)} />
       <td className="p-0">
@@ -261,11 +261,12 @@ function AddRow({ month, staff, onChanged }: { month: string; staff: StaffMember
       await api.createStaffSalaryHold(payloadOf({ ...draft, staff_id: draft.staff_id }))
       setDraft(blank(month))
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { saving.current = false }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
       <Cells draft={draft} onDraft={setDraft} staff={staff} />
       <td className="p-0">

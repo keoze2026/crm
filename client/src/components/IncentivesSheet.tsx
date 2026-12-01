@@ -5,7 +5,7 @@ import { PerformerBadge } from '../lib/performers'
 import { INCENTIVE_STATUSES, incentiveStatus, parseAmount, payableTotal } from '../lib/payouts'
 import type { Incentive, IncentiveStatus, StaffMember } from '../types'
 import {
-  addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, isEnterSubmit, removeBtnCls, rowCls, tableCls, theadCls,
+  addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, enterRow, missingWhen, removeBtnCls, rowCls, tableCls, theadCls,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { EmptyState, cx } from './ui'
@@ -121,7 +121,7 @@ function Row({
   }, 0)
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className={rowCls}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{sr}</td>
       <td className={cellCls}>
         <StaffField
@@ -172,16 +172,17 @@ function AddRow({ month, staff, onChanged }: { month: string; staff: StaffMember
       setAmount('')
       setStatus('Pending')
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { saving.current = false }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(person === '')}>
         <StaffField value={person} staff={staff} onChange={setPerson} />
       </td>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(value === null)}>
         <AmountField value={amount} placeholder="0.00" onChange={setAmount} />
       </td>
       <td className={cellCls}>

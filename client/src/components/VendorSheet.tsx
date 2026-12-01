@@ -5,7 +5,7 @@ import type { Range } from './DateRange'
 import { money2, num, today } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
 import type { Vendor, VendorPayment } from '../types'
-import { isEnterSubmit } from './sheet'
+import { enterRow, isEnterSubmit, missingWhen } from './sheet'
 import { Input, PageLoader, cx } from './ui'
 import { useServerDraft } from '../lib/useServerDraft'
 
@@ -37,9 +37,10 @@ import { useServerDraft } from '../lib/useServerDraft'
  *   • Amount Due / Advance = Initial Advance + Σ Amount paid − Σ Payments, and its label
  *     follows the sign: positive = Advance (the vendor holds our money, green), negative
  *     = Due (we owe them, red). Never typed, so it can't drift from the figures.
- * Amount paid saves when the row is left OR when Enter is pressed in it, and every save says
- * so: a spinner while it is in flight, a tick when it lands, a red "Failed" (with the reason
- * on hover) when it doesn't. Nothing is ever typed, accepted on screen and quietly dropped.
+ * Amount paid saves when the row is left, and Enter leaves it for the trailing row (sheet.ts
+ * enterRow), so a figure confirmed with Enter is saved too. Every save says so: a spinner
+ * while it is in flight, a tick when it lands, a red "Failed" (with the reason on hover)
+ * when it doesn't. Nothing is ever typed, accepted on screen and quietly dropped.
  * The trailing row records a payment on a day the source had no campaign activity (an
  * advance, say) — active days already have a row of their own.
  *
@@ -317,8 +318,8 @@ function PaymentRow({
 
   const save = async () => {
     if (saving.current) return
-    // Enter on an untouched figure still answers: what is on screen IS what is stored, and
-    // silence would read as a save that went nowhere.
+    // Leaving an untouched figure (Enter included) still answers: what is on screen IS what
+    // is stored, and silence would read as a save that went nowhere.
     if (!dirty) { setState({ phase: 'saved' }); return }
     saving.current = true
     setState({ phase: 'saving' })
@@ -360,9 +361,9 @@ function PaymentRow({
     <tr
       ref={rowRef}
       onBlur={onRowBlur}
-      // Enter saves where it is, without having to leave the row first. Without this, a
-      // figure typed and confirmed with Enter sat on screen looking saved and never was.
-      onKeyDown={(e) => { if (isEnterSubmit(e)) save() }}
+      // Enter moves on to the trailing row, and leaving this one is what saves it. Without
+      // this, a figure typed and confirmed with Enter sat on screen looking saved and never was.
+      onKeyDown={enterRow}
       className="bg-[#0a0e17] text-slate-100"
     >
       <td className={roCell}>{payment.entry_date}</td>
@@ -423,6 +424,7 @@ function AddRow({
     try {
       await api.createVendorPayment({ vendor: vendorName, entry_date: date, amount_paid: nPaid })
       onAdded() // reload + bump the nonce → this row remounts with the next default date
+      return true
     } catch (err) {
       // Left on screen with the reason on hover: the entry is still here to correct and
       // retry, which an alert that wipes nothing but the user's place cannot offer.
@@ -431,15 +433,15 @@ function AddRow({
   }
 
   return (
-    <tr className="bg-[#0d1322] text-slate-100" onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
-      <td className={cellCls}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></td>
+    <tr data-new-row className="bg-[#0d1322] text-slate-100" onKeyDown={(e) => enterRow(e, add)}>
+      <td className={cellCls} {...missingWhen(!date)}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></td>
       <td className={cx(cellCls, 'text-center font-medium text-slate-400')}>{vendorName}</td>
       <td className={cx(roCell, 'text-right text-slate-400')} title="Comes from the Campaigns records">—</td>
       <td className={cx(roCell, 'text-right text-slate-400')} title="Comes from the Campaigns records">—</td>
       <td className={cx(roCell, 'text-slate-400')}>—</td>
       {/* What a new entry would open with = where the ledger currently stands. */}
       <td className={cx(roCell, 'text-slate-400')}>{money2(opening)}</td>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(paid.trim() === '')}>
         <div className="flex items-center gap-1.5">
           <Input type="number" min="0" step="0.01" value={paid} placeholder="0.00" className="text-right" onChange={(e) => setPaid(e.target.value)} />
           <SaveMark state={state} />

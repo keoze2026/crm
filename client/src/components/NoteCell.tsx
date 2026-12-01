@@ -87,9 +87,17 @@ export default function NoteCell({ value, onSave, placeholder = 'Add note', prom
             rows={4}
             placeholder={prompt}
             onChange={(e) => setText(e.target.value)}
+            // Enter stays a new line — a note runs to paragraphs. Ctrl+Enter (⌘ on a Mac) is
+            // the keyboard's "Save note", and hands the cursor back to the cell it came from.
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              commit()
+              focusQuietly(triggerRef.current)
+            }}
             className="w-full resize-y rounded-lg border border-white/15 bg-[#0a0e17] px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-blue-500/60 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
           />
-          <div className="mt-1.5 flex items-center justify-between">
+          <div className="mt-1.5 flex items-center justify-between gap-2">
             <button
               onClick={() => { setText(''); onSave(''); setOpen(false) }}
               disabled={value === '' && text === ''}
@@ -97,8 +105,10 @@ export default function NoteCell({ value, onSave, placeholder = 'Add note', prom
             >
               Clear
             </button>
+            <span className="ml-auto text-[10px] text-slate-400">Ctrl + Enter saves</span>
             <button
               onClick={commit}
+              title="Save note (Ctrl + Enter)"
               className="rounded-lg bg-[#132a52] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#24466b]"
             >
               Save note

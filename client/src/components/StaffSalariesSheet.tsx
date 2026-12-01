@@ -5,7 +5,7 @@ import { formatMonth } from './MonthSelector'
 import { SALARY_STATUSES } from '../lib/staff'
 import type { Department, StaffMember, StaffSalary } from '../types'
 import {
-  addBtnCls, addRowCls, bandCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, isEnterSubmit,
+  addBtnCls, addRowCls, bandCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { cx } from './ui'
@@ -130,7 +130,7 @@ function Row({ sr, salary, onChanged }: { sr: number; salary: StaffSalary; onCha
   }
 
   return (
-    <tr className={rowCls}>
+    <tr onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{sr}</td>
       <td className={cx(cellCls, 'font-semibold')}>
         <span className="flex items-center gap-1">
@@ -187,13 +187,14 @@ function AddRow({
       await api.createStaffSalary({ staff_id: staffId, department_id: departmentId, month, status })
       setStaffId('')
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { saving.current = false }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(staffId === '')}>
         <select
           value={staffId}
           disabled={free.length === 0}

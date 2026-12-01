@@ -81,14 +81,97 @@ const stroke = {
 export const sheetStroke = stroke
 
 /**
- * True when this Enter should complete the add row it lands in, the same as clicking
- * its plus. It leaves alone a focused button (Enter already clicks it, so this would
- * add twice), a text area (Enter is a new line there) and any key a field inside has
- * already handled with preventDefault, such as a picker's own "add a name" box.
+ * True when this Enter should complete the row it lands in, the same as clicking its
+ * plus. It leaves alone a focused button (Enter already clicks it, so this would add
+ * twice), a text area (Enter is a new line there), any key a field inside has already
+ * handled with preventDefault, such as a picker's own "add a name" box, and a key typed
+ * in a panel that only belongs to the row in React's tree: a picker's floating list is
+ * drawn outside the table, and Enter in its search box is not Enter on the row beneath.
  */
 export const isEnterSubmit = (e: KeyboardEvent): boolean => {
   if (e.key !== 'Enter' || e.defaultPrevented || e.nativeEvent.isComposing) return false
-  if ((e.target as HTMLElement).closest('button, textarea')) return false
+  const target = e.target as HTMLElement
+  if (!e.currentTarget.contains(target)) return false
+  if (target.closest('button, textarea')) return false
   e.preventDefault()
   return true
 }
+
+// ── Enter on a row ──────────────────────────────────────────────────────────────
+//
+// One rule on every sheet: Enter finishes the row being typed in and puts the cursor at
+// the start of the blank row, ready for the next entry.
+//
+//   `data-new-row`  on the <tr> a sheet keeps blank for the next entry (where Enter lands)
+//   `data-missing`  on a <td> whose cell the row cannot be saved without, while it is empty
+//
+// Both are plain attributes so the rule needs nothing from a sheet but its markup.
+
+/** What the cursor can land in. A read-only or disabled control is skipped. */
+const FIELD =
+  'input:not([type="hidden"]):not([readonly]):not(:disabled), select:not(:disabled), '
+  + 'textarea:not(:disabled), button:not(:disabled)'
+
+const firstField = (within: Element | null | undefined): HTMLElement | null =>
+  within?.querySelector<HTMLElement>(FIELD) ?? null
+
+/**
+ * Put the cursor in the first cell of the blank row that follows `from` — its own band's
+ * on a sheet with a blank row per department, the sheet's last otherwise.
+ *
+ * A row that has just saved may be swapped for a fresh one a moment later, when the sheet
+ * re-renders (the billing sheet drops the draft it recorded; the vendor sheet remounts its
+ * add row). That takes the cursor's row out from under it, so for a moment afterwards the
+ * cursor follows on to the row that replaced it. It only ever follows a cursor that fell
+ * off the page — one the user has put somewhere else is left where they put it.
+ */
+export function focusNewRow(from: Element): void {
+  const table = from.closest('table')
+  const row = from.closest('tr')
+  if (!table) return
+
+  const land = () => {
+    const blanks = [...table.querySelectorAll<HTMLElement>('tr[data-new-row]')]
+    const next = row?.isConnected
+      ? blanks.find((b) => b === row || (row.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+      : undefined
+    const target = next ?? blanks[blanks.length - 1]
+    const field = firstField(target)
+    if (field) { field.focus(); return }
+    // No blank row to go to (a searched or read-only view): leaving the cell is what
+    // saves a row, so Enter still commits what was typed.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && row?.contains(active)) active.blur()
+  }
+
+  land()
+  const fellOff = () => document.activeElement === null || document.activeElement === document.body
+  const watch = new MutationObserver(() => { if (fellOff()) land() })
+  watch.observe(table, { childList: true, subtree: true })
+  setTimeout(() => watch.disconnect(), 500)
+}
+
+/**
+ * Enter in a sheet row.
+ *
+ * On a saved row, pass nothing: the cursor moves to the blank row, and leaving the row is
+ * what saves it — the same save, with the same failure handling, as clicking away.
+ *
+ * On the blank row, pass its `add`. The cursor moves on only once `add` answers `true`,
+ * so a row the server refused stays under the cursor with what was typed still in it.
+ *
+ * Either way, a row with a required cell still empty (`data-missing`) is not saved or
+ * left: the cursor goes to that cell instead, which shows what the row is waiting for.
+ */
+export function enterRow(e: KeyboardEvent<HTMLTableRowElement>, add?: () => unknown): void {
+  if (!isEnterSubmit(e)) return
+  // Read now: React clears currentTarget once the handler returns.
+  const row = e.currentTarget
+  const missing = firstField(row.querySelector('[data-missing]'))
+  if (missing) { missing.focus(); return }
+  if (!add) { focusNewRow(row); return }
+  void Promise.resolve(add()).then((saved) => { if (saved === true) focusNewRow(row) })
+}
+
+/** The `data-missing` marker for a required cell, present only while the cell is empty. */
+export const missingWhen = (empty: boolean): { 'data-missing'?: '' } => (empty ? { 'data-missing': '' } : {})

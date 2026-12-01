@@ -7,7 +7,7 @@ import { matches } from '../lib/queues'
 import { STAFF_STATUSES, staffStatus } from '../lib/staff'
 import type { Department, StaffMember, StaffStatus } from '../types'
 import {
-  addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, isEnterSubmit,
+  addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { Spinner, cx } from './ui'
@@ -108,7 +108,7 @@ function Row({
   }
 
   return (
-    <tr className={rowCls}>
+    <tr onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{index}</td>
       <td className={cellCls}>
         <div className="flex items-center gap-1">
@@ -116,7 +116,6 @@ function Row({
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={saveName}
-            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
             className={cx(fieldCls, 'font-semibold')}
           />
           <PerformerBadge staffId={person.id} compact />
@@ -187,13 +186,14 @@ function AddRow({ departments, onChanged }: { departments: Department[]; onChang
       }
       setName(''); setPicked([]); setStatus('active'); setLogin(null); setLogout(null)
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { setBusy(false) }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(name.trim() === '')}>
         <input
           value={name}
           placeholder="Add a name — or paste a list"

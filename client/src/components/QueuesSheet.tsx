@@ -9,7 +9,7 @@ import type { QueueAssignment, QueueBoard, QueueCode, StaffMember } from '../typ
 import QueueChips, { type Chip } from './QueueChips'
 import {
   addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, sheetStroke,
-  tableCls, theadCls, isEnterSubmit,
+  tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { Spinner, cx } from './ui'
 import { useServerDraft } from '../lib/useServerDraft'
@@ -139,7 +139,7 @@ function Row({
   }
 
   return (
-    <tr className={rowCls}>
+    <tr onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{index}</td>
       <td className={cellCls}>
         <div className="flex items-center gap-1">
@@ -201,13 +201,14 @@ function AddRow({ board, free, codes, onChanged }: {
       await api.createQueueAssignment({ board, person_id: Number(personId), code_ids: picked })
       setPersonId(''); setPicked([])
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { setBusy(false) }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(personId === '')}>
         <select
           value={personId}
           disabled={free.length === 0}

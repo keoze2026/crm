@@ -3,7 +3,7 @@ import { api } from '../api/client'
 import { NUMERIC, PERFORMANCE_RATINGS } from '../lib/review'
 import type { ReviewDepartment } from '../types'
 import {
-  addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, isEnterSubmit,
+  addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls, tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { cx } from './ui'
@@ -63,7 +63,7 @@ function Cells({
 }: { draft: Draft; onDraft: (d: Draft) => void; onRating?: (value: string) => void }) {
   return (
     <>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(draft.name.trim() === '')}>
         <input
           value={draft.name}
           placeholder="Department"
@@ -144,7 +144,7 @@ function Row({
   }, 0)
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className={rowCls}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={rowCls}>
       <td className={idxCell}>{index}</td>
       <Cells draft={draft} onDraft={setDraft} onRating={(v) => save({ performance: v })} />
       <td className="p-0">
@@ -180,11 +180,12 @@ function AddRow({ month, onChanged }: { month: string; onChanged: () => void }) 
       })
       setDraft(blank())
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { saving.current = false }
   }
 
   return (
-    <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
       <Cells draft={draft} onDraft={setDraft} />
       <td className="p-0">

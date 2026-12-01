@@ -10,7 +10,7 @@ import { money2, num } from '../lib/format'
 import { useServerDraft } from '../lib/useServerDraft'
 import type { CallRecord, Campaign, Destination } from '../types'
 import { CampaignRatesPopover } from './CampaignRatesPopover'
-import { addRowCls, bandCls, cellCls, fieldCls, headCls, isEnterSubmit, rowCls, tableCls, theadCls } from './sheet'
+import { addRowCls, bandCls, cellCls, enterRow, fieldCls, headCls, missingWhen, rowCls, tableCls, theadCls } from './sheet'
 import { Spinner, cx } from './ui'
 
 /**
@@ -21,7 +21,8 @@ import { Spinner, cx } from './ui'
  *   Camp · Source · Rate · Answered · Missed · Replaced · Final Count · Total Bill · Status
  *
  * On a single day every row is edited in place (auto-saved when focus leaves it) and a
- * trailing empty row takes a new record, as the Daily Sheet and Campaigns sheet did. A day
+ * trailing empty row takes a new record, as the Daily Sheet and Campaigns sheet did. Enter
+ * finishes the row being typed in and moves to that empty row (sheet.ts enterRow). A day
  * also opens with the last day's clients and sources carried forward at their rates with
  * blank counts (lib/dailyBilling carryForward): each saves once its count is typed, and
  * one left blank is simply not recorded. A carried line clears by itself the moment the
@@ -371,7 +372,7 @@ function ExistingRow({ side, record, campaign, onChanged }: {
   }
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className={rowCls}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={rowCls}>
       {client ? (
         <td className={cellCls}>
           {record.buyer_id != null
@@ -448,6 +449,7 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
   const [busy, setBusy] = useState(false)
   const rowRef = useRef<HTMLTableRowElement>(null)
   const saving = useRef(false)
+  const recorded = useRef(false)
   // Final Count and Rate auto-fill until typed into; after that the typed value stands.
   const [countedTouched, setCountedTouched] = useState(false)
   // A carried rate stands until typed over — it is not re-looked-up when the code is edited.
@@ -488,7 +490,10 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
   const complete = typedCode !== '' && (client || carried ? effCounted > 0 : true)
 
   const save = async () => {
-    if (saving.current || !complete) return
+    // Once recorded, this row is finished: it stays on screen only until the sheet re-reads
+    // (a carried line waits for the reload to clear it), and Enter has by then moved the
+    // cursor off it — which must not record the same line a second time.
+    if (saving.current || recorded.current || !complete) return
     saving.current = true; setBusy(true)
     try {
       const payload: Record<string, unknown> = {
@@ -500,23 +505,29 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
       payload[client ? 'buyer_code' : 'campaign_code'] = client ? typedCode : standardizeCampaignCode(typedCode)
       if (!client && source.trim()) payload.source = source.trim()
       await api.createRecord(payload)
+      recorded.current = true
       onSaved()
+      return true
     } catch (e) { alert((e as Error).message) } finally { saving.current = false; setBusy(false) }
   }
   const onRowBlur = () => setTimeout(() => {
     if (rowRef.current && !rowRef.current.contains(document.activeElement)) save()
   }, 0)
 
+  // Enter lands on the empty row, never on a carried line: a carried line is last day's
+  // entry waiting for today's count, not somewhere to start a new one.
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => { if (isEnterSubmit(e)) save() }} className={addRowCls}
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => enterRow(e, save)} className={addRowCls}
+      {...(carried ? {} : { 'data-new-row': '' })}
       title={carried ? 'Carried from the last day — type today\'s counts to record it' : undefined}>
-      <td className={cellCls}>
+      <td className={cellCls} {...missingWhen(typedCode === '')}>
         <Field value={code} onChange={onCodeType} placeholder={client ? 'Destination' : 'Camp'}
           onBlur={() => { if (!client && code.trim()) setCode(standardizeCampaignCode(code)) }} />
       </td>
       {!client && <td className={cellCls}><Field value={source} onChange={onSourceType} placeholder="Source" /></td>}
       <td className={cellCls}><Field type="number" step="0.01" right value={rate} onChange={(v) => { rateTouched.current = true; setRate(v) }} /></td>
-      <td className={cellCls}><Field type="number" right value={answered} onChange={setAnswered} /></td>
+      {/* The code is there but the row still has no count to bill: Answered is what it needs. */}
+      <td className={cellCls} {...missingWhen(typedCode !== '' && !complete)}><Field type="number" right value={answered} onChange={setAnswered} /></td>
       <td className={cellCls}><Field type="number" right value={missed} onChange={setMissed} /></td>
       <td className={cellCls}>
         {manualRep

@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { saveBuyer } from '../lib/buyers'
 import { money, money2, num } from '../lib/format'
 import type { Buyer } from '../types'
+import { isEnterSubmit } from './sheet'
 import { Input, cx } from './ui'
 import { useServerDraft } from '../lib/useServerDraft'
 
@@ -15,8 +16,8 @@ import { useServerDraft } from '../lib/useServerDraft'
  * the buyer's working days with records, N/A when none) and Amount Received (= rate × total)
  * are auto-calculated. Weekends (Sat/Sun) are excluded from every total on this sheet — the
  * server only aggregates weekday (Mon–Fri) records. New buyers show up here once they're
- * used on the Daily Sheet page, so there is no add row. Rows auto-save on blur. Colors match
- * the Daily Sheet.
+ * used on the Daily Sheet page, so there is no add row. Rows auto-save on blur, or on Enter.
+ * Colors match the Daily Sheet.
  *
  * The caller passes only buyers with Leads in the selected range (counted > 0) — see
  * Buyers.tsx. So every total below is over that filtered set, and `buyers.length` in the
@@ -111,7 +112,9 @@ function BuyerRow({ index, buyer, onChanged }: { index: number; buyer: Buyer; on
   }, 0)
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className="bg-[#0a0e17] text-slate-100">
+    // This sheet has no blank row to move on to (buyers arrive from the billing sheet), so
+    // Enter saves the row where it is.
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => { if (isEnterSubmit(e)) save() }} className="bg-[#0a0e17] text-slate-100">
       <td className={roCell}>{num(index)}</td>
       <td className={td}><Input value={code} onChange={(e) => setCode(e.target.value)} /></td>
       <td className={roCell}>{num(buyer.counted)}</td>

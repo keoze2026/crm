@@ -44,7 +44,7 @@ import type { AnnualReviewSheet as AnnualSheetState } from '../types'
 import NoteCell from './NoteCell'
 import {
   addBtnCls, addRowCls, cellCls, fieldCls, headCls, idxCell, removeBtnCls, rowCls,
-  tableCls, theadCls, isEnterSubmit,
+  tableCls, theadCls, enterRow, missingWhen,
 } from './sheet'
 import { PlusIcon, TrashIcon } from './sheetIcons'
 import { PerformerEndCard } from './TopPerformerSheet'
@@ -276,6 +276,7 @@ export default function AnnualReviewSheet({
     if (name === '') return
     setExtraRows((prev) => [...prev, { key: newRowKey(), name }])
     setAddName('')
+    return true
   }
 
   const spanName = SPANS.find((s) => s.id === span)?.short ?? ''
@@ -417,9 +418,9 @@ export default function AnnualReviewSheet({
               />
             ))}
             {/* Somebody the period's reviews produced no row for. */}
-            <tr className={addRowCls} onKeyDown={(e) => { if (isEnterSubmit(e)) addRow() }}>
+            <tr data-new-row className={addRowCls} onKeyDown={(e) => enterRow(e, addRow)}>
               <td className={cx(idxCell, 'text-slate-400')}>+</td>
-              <td className={cellCls} colSpan={COLUMNS.length}>
+              <td className={cellCls} colSpan={COLUMNS.length} {...missingWhen(addName.trim() === '')}>
                 <input
                   value={addName}
                   placeholder="Add a row"
@@ -467,7 +468,7 @@ function Row({
   const edited = Object.keys(own).length > 0
 
   return (
-    <tr className={cx(
+    <tr onKeyDown={enterRow} className={cx(
       rowCls,
       standing === 'top' && 'bg-emerald-500/15',
       standing === 'low' && 'bg-rose-500/15',

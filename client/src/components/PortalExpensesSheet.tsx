@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { api } from '../api/client'
 import { money2 } from '../lib/format'
 import type { PortalExpense } from '../types'
-import { isEnterSubmit } from './sheet'
+import { enterRow, missingWhen } from './sheet'
 import { Input, cx } from './ui'
 import { useServerDraft } from '../lib/useServerDraft'
 
@@ -197,9 +197,9 @@ function ExpenseRow({
   }, 0)
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} className="bg-[#0a0e17] text-slate-100">
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className="bg-[#0a0e17] text-slate-100">
       <td className={idxCell}>{index}</td>
-      <td className={cellCls}><Input value={name} onChange={(e) => setName(e.target.value)} /></td>
+      <td className={cellCls} {...missingWhen(name.trim() === '')}><Input value={name} onChange={(e) => setName(e.target.value)} /></td>
       {COMPONENTS.map((c) => (
         <td key={c.key} className={cellCls}>
           <NumInput value={values[c.key]} onChange={(v) => editComponent(c.key, v)} />
@@ -249,13 +249,14 @@ function AddRow({ month, onChanged }: { month: string; onChanged: () => void }) 
       await api.createPortalExpense({ month, name: name.trim(), ...nums, total_amount: effectiveTotal })
       reset()
       onChanged()
+      return true
     } catch (err) { alert((err as Error).message) } finally { saving.current = false }
   }
 
   return (
-    <tr className="bg-[#0d1322] text-slate-100" onKeyDown={(e) => { if (isEnterSubmit(e)) add() }}>
+    <tr data-new-row className="bg-[#0d1322] text-slate-100" onKeyDown={(e) => enterRow(e, add)}>
       <td className={cx(idxCell, 'text-slate-400')}>+</td>
-      <td className={cellCls}><Input value={name} placeholder="Add provider…" onChange={(e) => setName(e.target.value)} /></td>
+      <td className={cellCls} {...missingWhen(name.trim() === '')}><Input value={name} placeholder="Add provider…" onChange={(e) => setName(e.target.value)} /></td>
       {COMPONENTS.map((c) => (
         <td key={c.key} className={cellCls}>
           <NumInput value={values[c.key]} placeholder="0"
