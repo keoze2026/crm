@@ -3,7 +3,7 @@ import type { CallRecord } from '../types'
 import {
   aggregateClientRows, aggregateTrafficRows, campCount, campsInCode, carryForward, sameLine,
   clientCount, clientCountFollowsFormula, clientFinalCount, clientRows, finalProfit, marginPct,
-  billingSummary, rateLabel, sortByPrice, sourceCount, totalBill, totalsOf, trafficFinalCount, trafficRows,
+  billingSummary, rateLabel, recordHasCalls, rowHasCalls, sortByPrice, sourceCount, totalBill, totalsOf, trafficFinalCount, trafficRows,
 } from './dailyBilling'
 
 let nextId = 1
@@ -208,6 +208,26 @@ describe('carryForward clears lines today already covers', () => {
     ]
     const today = [d('2026-11-24', { campaign_code: 'H-02 & 03', source: 'PD-02 & AA', counted: 228, rate: 48 })]
     expect(carryForward('traffic', previous, today).rows.map((r) => `${r.code}/${r.source}`)).toEqual(['L-12/CG-00'])
+  })
+})
+
+describe('lines with no calls', () => {
+  it('a record is active once anything was answered, missed or counted', () => {
+    expect(recordHasCalls(client(1, 'RTG 04', 0, 0, 0, 55))).toBe(false)
+    expect(recordHasCalls(client(1, 'RTG 04', 4, 0, 4, 55))).toBe(true)
+    expect(recordHasCalls(client(1, 'RTG 04', 0, 2, 0, 55))).toBe(true)
+    // A count typed over with nothing answered still bills, so the line is not hidden.
+    expect(recordHasCalls(client(1, 'RTG 04', 0, 0, 3, 55))).toBe(true)
+  })
+
+  it('a rate alone does not make a line active', () => {
+    expect(recordHasCalls(traffic('L-10', 'MT-00', 0, 0, 0, 49))).toBe(false)
+  })
+
+  it('a printed line follows the same rule, and a hidden one bills nothing', () => {
+    const rows = clientRows([client(1, 'RTG 04', 261, 6, 267, 55), client(2, 'M_US', 0, 0, 0, 52)])
+    expect(rows.map(rowHasCalls)).toEqual([true, false])
+    expect(totalsOf(rows.filter(rowHasCalls))).toEqual(totalsOf(rows))
   })
 })
 

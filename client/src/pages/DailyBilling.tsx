@@ -6,7 +6,7 @@ import { DATE_PILL, DateRangeControl, type Range } from '../components/DateRange
 import { PageLoader, cx } from '../components/ui'
 import {
   aggregateClientRows, aggregateTrafficRows, billingSummary, campCount, carryForward, clientCount,
-  clientRows, finalProfit, marginPct, sourceCount, totalsOf, trafficRows,
+  clientRows, finalProfit, marginPct, recordHasCalls, rowHasCalls, sourceCount, totalsOf, trafficRows,
 } from '../lib/dailyBilling'
 import { buildDailyBillingPdf } from '../lib/dailyBillingPdf'
 import { daysBeforeIso, fileDateRange, formatDate, formatRangeLong, money2, num, todayRange } from '../lib/format'
@@ -110,9 +110,11 @@ export default function DailyBillingPage() {
       client, traffic, clientTotals, trafficTotals,
       carriedClient: single ? carryForward('client', previousClient, clientRecords) : { from: null, rows: [] },
       carriedTraffic: single ? carryForward('traffic', previousTraffic, trafficRecords) : { from: null, rows: [] },
-      clients: clientCount(clientRecords),
-      camps: campCount(trafficRecords),
-      sources: sourceCount(trafficRecords),
+      // The headings count what ran: a line with no calls is out of sight on the sheet
+      // (lib/dailyBilling recordHasCalls), so it is not one of "33 clients" either.
+      clients: clientCount(clientRecords.filter(recordHasCalls)),
+      camps: campCount(trafficRecords.filter(recordHasCalls)),
+      sources: sourceCount(trafficRecords.filter(recordHasCalls)),
       profit: finalProfit(clientTotals.totalBill, trafficTotals.totalBill),
       margin: marginPct(clientTotals.totalBill, trafficTotals.totalBill),
     }
@@ -122,10 +124,11 @@ export default function DailyBillingPage() {
 
   const downloadPdf = () => {
     if (!view) return
+    // The printed copy lists the lines that had calls; the totals are the same either way.
     const doc = buildDailyBillingPdf({
       dateLabel,
-      client: view.client, clientTotals: view.clientTotals, clients: view.clients,
-      traffic: showCost ? view.traffic : null, trafficTotals: view.trafficTotals,
+      client: view.client.filter(rowHasCalls), clientTotals: view.clientTotals, clients: view.clients,
+      traffic: showCost ? view.traffic.filter(rowHasCalls) : null, trafficTotals: view.trafficTotals,
       camps: view.camps, sources: view.sources,
       profit: view.profit, margin: view.margin,
     })

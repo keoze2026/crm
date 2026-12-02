@@ -364,6 +364,9 @@ table.table-billing tbody tr:first-child td { border-top: 0; }
 table.table-billing tbody tr:hover td { background-color: #fafbfd; }
 /* The blank row, and the lines carried from the last day: not recorded yet. */
 table.table-billing tbody tr.bill-add td { background-color: #f5f7fb; }
+/* A saved line with no calls, in view only because hidden rows were asked for. */
+table.table-billing tbody tr.bill-idle td { color: #8b95a7; }
+table.table-billing tbody tr[hidden] { display: none; }
 table.table-billing tbody td.bill-empty {
   height: 4.5rem;
   color: #64748b;
@@ -440,7 +443,9 @@ table.table-billing .bill-btn {
 }
 table.table-billing .bill-btn:hover { background-color: #eef1f6; color: #0f172a; }
 table.table-billing .bill-btn:focus-visible { outline: 2px solid #3151d3; outline-offset: 1px; }
-table.table-billing .bill-btn-danger:hover { background-color: #fee2e2; color: #dc2626; }
+/* The bin is red from the moment it shows, on a saved row and on a carried line alike. */
+table.table-billing .bill-btn-danger { color: #dc2626; }
+table.table-billing .bill-btn-danger:hover { background-color: #fee2e2; color: #b91c1c; }
 table.table-billing .bill-btn-ok { color: #16a34a; }
 table.table-billing .bill-btn-ok:hover { background-color: #dcfce7; color: #15803d; }
 table.table-billing .bill-btn-add { color: #3151d3; }

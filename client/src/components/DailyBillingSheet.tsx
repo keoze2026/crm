@@ -3,7 +3,8 @@ import { api } from '../api/client'
 import { autoReplacement, replacementIsManual, standardizeCampaignCode } from '../lib/bundle'
 import { saveBuyer } from '../lib/buyers'
 import {
-  clientCountFollowsFormula, clientFinalCount, rateLabel, sameLine, totalBill, trafficFinalCount,
+  clientCountFollowsFormula, clientFinalCount, rateLabel, recordHasCalls, rowHasCalls, sameLine, totalBill,
+  trafficFinalCount,
   type BillingRow, type BillingTotals, type CarriedRow, type LineIdentity,
 } from '../lib/dailyBilling'
 import { money2, num } from '../lib/format'
@@ -31,7 +32,7 @@ import { Spinner, cx } from './ui'
  * their rates with blank counts (lib/dailyBilling carryForward), in the same grey: each
  * saves once its count is typed, and one left blank is simply not recorded. A carried line
  * clears by itself the moment the same destination is typed on another row, and it can be
- * dismissed for the day with its ×. A row's own actions (delete, save, a camp's source
+ * dismissed for the day with its bin. A row's own actions (delete, save, a camp's source
  * rates) show when the row is pointed at or typed in. Over a date range the tables show
  * the roll-up read-only.
  */
@@ -68,7 +69,7 @@ export default function DailyBillingSheet(p: SheetProps) {
     setDraftKeys((k) => { const r = k.filter((x) => x !== key); return r.length ? r : [nextKey.current++] })
 
   // What each unsaved row currently names, so a carried line clears as soon as the same
-  // destination is typed elsewhere — and the lines dismissed with their × for this day.
+  // destination is typed elsewhere — and the lines dismissed with their bin for this day.
   const [typed, setTyped] = useState<Record<string, LineIdentity>>({})
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set())
   const onTyped = (id: string, identity: LineIdentity) => setTyped((t) => ({ ...t, [id]: identity }))
@@ -81,7 +82,25 @@ export default function DailyBillingSheet(p: SheetProps) {
   const sorted = [...p.records].sort((a, b) => b.rate - a.rate || b.total_bill - a.total_bill)
   const columns = client ? 8 : 9
 
+  // A line with no calls — nothing answered, missed or counted — is inactive, and is kept
+  // out of sight until asked for: the day's sheet reads as the clients and sources that
+  // ran. That covers a saved record left at zero and every carried line not filled in yet.
+  // A line recorded just now with no counts stays in view for the rest of the visit, so a
+  // new camp does not vanish between typing its code and typing its figures.
+  const [showIdle, setShowIdle] = useState(false)
+  const [keep, setKeep] = useState<Set<number>>(() => new Set())
+  const isIdle = (r: CallRecord) => !recordHasCalls(r) && !keep.has(r.id)
+  const recorded = (r: CallRecord | undefined) => {
+    if (r && typeof r.id === 'number' && !recordHasCalls(r)) setKeep((k) => new Set(k).add(r.id))
+  }
+  const idleCount = p.editable
+    ? sorted.filter(isIdle).length + carried.length
+    : p.rows.filter((r) => !rowHasCalls(r)).length
+  const shownRows = showIdle ? p.rows : p.rows.filter(rowHasCalls)
+  const lines = p.rows.filter(rowHasCalls).length
+
   return (
+    <>
     <div className="bill-card">
       <div className="overflow-x-auto">
         <table className={cx('table-billing', client ? 'min-w-[640px]' : 'min-w-[680px]')}>
@@ -118,16 +137,19 @@ export default function DailyBillingSheet(p: SheetProps) {
           </thead>
           <tbody>
             {p.editable
-              ? sorted.map((r) => (
+              ? sorted.filter((r) => showIdle || !isIdle(r)).map((r) => (
                 <ExistingRow
                   key={r.id}
                   side={p.side}
                   record={r}
+                  idle={isIdle(r)}
                   campaign={client ? undefined : (p.campaigns.find((c) => c.id === r.campaign_id) ?? fallbackCampaign(r))}
                   onChanged={p.onChanged}
                 />
               ))
-              : p.rows.map((r) => <PrintedRow key={r.key} side={p.side} row={r} />)}
+              : shownRows.map((r) => <PrintedRow key={r.key} side={p.side} row={r} />)}
+            {/* Carried lines stay mounted while out of sight, so showing and hiding them
+                never drops what has been typed into one. */}
             {p.editable && carried.map((c) => (
               <DraftRow
                 key={`carried-${c.key}`}
@@ -136,6 +158,7 @@ export default function DailyBillingSheet(p: SheetProps) {
                 entities={p.entities}
                 destinations={p.destinations}
                 initial={c}
+                concealed={!showIdle}
                 onActivate={() => {}}
                 onTyped={(identity) => onTyped(`carried-${c.key}`, identity)}
                 onDismiss={() => { dismiss(c.key); forgetTyped(`carried-${c.key}`) }}
@@ -151,10 +174,10 @@ export default function DailyBillingSheet(p: SheetProps) {
                 destinations={p.destinations}
                 onActivate={() => requestNewRow(key)}
                 onTyped={(identity) => onTyped(`draft-${key}`, identity)}
-                onSaved={() => { forgetTyped(`draft-${key}`); dropDraft(key); p.onChanged() }}
+                onSaved={(created) => { recorded(created); forgetTyped(`draft-${key}`); dropDraft(key); p.onChanged() }}
               />
             ))}
-            {!p.editable && p.rows.length === 0 && (
+            {!p.editable && shownRows.length === 0 && (
               <tr>
                 <td colSpan={columns} className="bill-empty">
                   {client ? 'No client billing in this date range.' : 'No traffic source cost in this date range.'}
@@ -165,7 +188,7 @@ export default function DailyBillingSheet(p: SheetProps) {
           <tfoot>
             <tr>
               <td className="bill-left bill-total-label">Total</td>
-              {!client && <td className="bill-left">{num(p.rows.length)} {p.rows.length === 1 ? 'line' : 'lines'}</td>}
+              {!client && <td className="bill-left">{num(lines)} {lines === 1 ? 'line' : 'lines'}</td>}
               <td className="bill-left" title="Average rate = Total bill ÷ Final count">{money2(p.totals.avgRate)}</td>
               <td>{num(p.totals.answered)}</td>
               <td>{num(p.totals.missed)}</td>
@@ -178,6 +201,18 @@ export default function DailyBillingSheet(p: SheetProps) {
         </table>
       </div>
     </div>
+    {idleCount > 0 && (
+      <button
+        type="button"
+        onClick={() => setShowIdle((s) => !s)}
+        aria-expanded={showIdle}
+        title="Rows with nothing answered, missed or counted — and carried lines not filled in yet"
+        className="mt-2 block rounded-sm text-[11.5px] text-slate-400 underline decoration-white/20 underline-offset-2 hover:text-slate-200 hover:decoration-white/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+      >
+        {showIdle ? 'Hide' : 'Show'} {num(idleCount)} {idleCount === 1 ? 'row' : 'rows'} with no calls
+      </button>
+    )}
+    </>
   )
 }
 
@@ -186,7 +221,6 @@ export default function DailyBillingSheet(p: SheetProps) {
 const PlusIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
 const TrashIcon = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
 const CheckIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 6 9 17l-5-5" /></svg>
-const CrossIcon = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M18 6 6 18M6 6l12 12" /></svg>
 
 // A campaign record always has a campaign_id, so its rates control shows the moment the
 // row exists, even before the campaigns list has (re)loaded. Edits send only the changed
@@ -240,7 +274,7 @@ function RateField({ value, onChange }: { value: string; onChange: (v: string) =
 
 function PrintedRow({ side, row }: { side: Side; row: BillingRow }) {
   return (
-    <tr>
+    <tr className={rowHasCalls(row) ? undefined : 'bill-idle'}>
       <td className="bill-left">{row.code}</td>
       {side === 'traffic' && <td className="bill-left">{row.source}</td>}
       <td className="bill-left">{rateLabel(row.rate)}</td>
@@ -258,8 +292,11 @@ function PrintedRow({ side, row }: { side: Side; row: BillingRow }) {
 
 // ── Existing record row (edited in place) ────────────────────────────────────
 
-function ExistingRow({ side, record, campaign, onChanged }: {
-  side: Side; record: CallRecord; campaign?: Campaign; onChanged: () => void
+function ExistingRow({ side, record, idle, campaign, onChanged }: {
+  side: Side; record: CallRecord
+  /** A record with no calls, shown because hidden rows were asked for: it reads muted. */
+  idle?: boolean
+  campaign?: Campaign; onChanged: () => void
 }) {
   const client = side === 'client'
   const [answered, setAnswered] = useServerDraft(String(record.answered))
@@ -351,7 +388,7 @@ function ExistingRow({ side, record, campaign, onChanged }: {
   }
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={idle ? 'bill-idle' : undefined}>
       {client ? (
         <td className="bill-left">
           {record.buyer_id != null
@@ -399,16 +436,19 @@ function ExistingRow({ side, record, campaign, onChanged }: {
 
 // ── New (draft) row ───────────────────────────────────────────────────────────
 
-function DraftRow({ side, date, entities, destinations, initial, onActivate, onTyped, onDismiss, onSaved }: {
+function DraftRow({ side, date, entities, destinations, initial, concealed, onActivate, onTyped, onDismiss, onSaved }: {
   side: Side; date: string; entities: Entity[]; destinations: Destination[]
   /** A line carried from the last day: code, source and rate come filled, the counts blank. */
   initial?: CarriedRow
+  /** Carried lines only: kept out of sight (still mounted) until rows with no calls are shown. */
+  concealed?: boolean
   onActivate: () => void
   /** Called with what the row names whenever its code or source changes. */
   onTyped: (identity: LineIdentity) => void
   /** Carried lines only: hide this line for the day without recording anything. */
   onDismiss?: () => void
-  onSaved: () => void
+  /** Called with the record the server made of the row. */
+  onSaved: (created: CallRecord | undefined) => void
 }) {
   const client = side === 'client'
   const carried = initial !== undefined
@@ -477,9 +517,9 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
       }
       payload[client ? 'buyer_code' : 'campaign_code'] = client ? typedCode : standardizeCampaignCode(typedCode)
       if (!client && source.trim()) payload.source = source.trim()
-      await api.createRecord(payload)
+      const created = await api.createRecord(payload)
       recorded.current = true
-      onSaved()
+      onSaved(created)
       return true
     } catch (e) { alert((e as Error).message) } finally { saving.current = false; setBusy(false) }
   }
@@ -496,13 +536,17 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
     if (cell instanceof HTMLElement) cell.focus()
   }
 
+  // A carried line with no count yet can only be taken off the day's sheet; once it has a
+  // count it is a row to add, like any other.
+  const dismissable = carried && !complete && onDismiss !== undefined
+
   // Counts not typed yet read as a grey 0, the same as the blank row's placeholders.
   const untouched = answered === '' && missed === ''
 
   // Enter lands on the empty row, never on a carried line: a carried line is last day's
   // entry waiting for today's count, not somewhere to start a new one.
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => enterRow(e, save)} className="bill-add"
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => enterRow(e, save)} className="bill-add" hidden={concealed}
       {...(carried ? {} : { 'data-new-row': '' })}
       title={carried ? 'Carried from the last day — type today\'s counts to record it' : undefined}>
       <td className="bill-left" {...missingWhen(typedCode === '')}>
@@ -529,10 +573,12 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
       </td>
       <td className="bill-money">{money2(total)}</td>
       <td className="bill-act">
-        <div className="bill-actions" data-show="">
-          {busy ? <Spinner className="h-4 w-4" /> : carried && !complete && onDismiss ? (
-            <button type="button" onClick={onDismiss} title="Not today — hide this carried line" aria-label="Hide this carried line" className="bill-btn">
-              <CrossIcon />
+        {/* The blank row's plus is always there. A carried line's bin keeps out of sight, as a
+            saved row's does, until the row is pointed at or typed in. */}
+        <div className="bill-actions" {...(busy || !dismissable ? { 'data-show': '' } : {})}>
+          {busy ? <Spinner className="h-4 w-4" /> : dismissable ? (
+            <button type="button" onClick={onDismiss} title="Not today — remove this carried line" aria-label="Remove this carried line" className="bill-btn bill-btn-danger">
+              <TrashIcon />
             </button>
           ) : (
             <button type="button" onClick={add} title={complete ? 'Add this row' : 'Fill in the row to add it'} aria-label="Add this row" className="bill-btn bill-btn-add">

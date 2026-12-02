@@ -57,6 +57,21 @@ export function marginPct(clientBilling: number, trafficCost: number): number | 
 
 // ── Rows ──────────────────────────────────────────────────────────────────────
 
+/**
+ * True when a line had calls: something answered, missed or counted. A client or a traffic
+ * source with none that day is inactive, and the sheet keeps it out of sight until asked —
+ * as it does the lines carried from the last day that nobody has filled in yet. Hiding one
+ * never changes a total: a line with no calls bills nothing.
+ */
+export function recordHasCalls(r: Pick<CallRecord, 'answered' | 'missed' | 'counted'>): boolean {
+  return (Number(r.answered) || 0) > 0 || (Number(r.missed) || 0) > 0 || (Number(r.counted) || 0) > 0
+}
+
+/** The same test on a printed line (a day's record, or a range's roll-up). */
+export function rowHasCalls(r: Pick<BillingRow, 'answered' | 'missed' | 'finalCount'>): boolean {
+  return r.answered > 0 || r.missed > 0 || r.finalCount > 0
+}
+
 /** One printed line of either table — a single record on a day, or a roll-up over a range. */
 export interface BillingRow {
   key: string
