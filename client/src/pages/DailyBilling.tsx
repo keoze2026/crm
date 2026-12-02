@@ -1,13 +1,12 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import DailyBillingSheet, { SheetHeading } from '../components/DailyBillingSheet'
-import { DateRangeControl, type Range } from '../components/DateRange'
-import { PageHeader } from '../components/Layout'
-import { Button, Card, PageLoader, cx } from '../components/ui'
+import { DATE_PILL, DateRangeControl, type Range } from '../components/DateRange'
+import { PageLoader, cx } from '../components/ui'
 import {
-  aggregateClientRows, aggregateTrafficRows, campCount, carryForward, clientCount, clientRows,
-  finalProfit, marginPct, sourceCount, totalsOf, trafficRows,
+  aggregateClientRows, aggregateTrafficRows, billingSummary, campCount, carryForward, clientCount,
+  clientRows, finalProfit, marginPct, sourceCount, totalsOf, trafficRows,
 } from '../lib/dailyBilling'
 import { buildDailyBillingPdf } from '../lib/dailyBillingPdf'
 import { daysBeforeIso, fileDateRange, formatDate, formatRangeLong, money2, num, todayRange } from '../lib/format'
@@ -16,8 +15,9 @@ import type { Buyer, CallRecord, Campaign, Destination } from '../types'
 
 /**
  * AHT Daily Billing — the Daily Sheet (client billing) and the Campaigns sheet (traffic
- * source cost) on one page, laid out as the client's printed billing sheet: three
- * figures up top, the two tables, and the Final Profit line underneath.
+ * source cost) on one page, to the Keoze design (Keoze-AHT-Daily-Billing.pdf): one narrow
+ * column down the middle of the page — three tinted figures, the two tables as white
+ * sheets, the Final Profit band and the formulas in a footnote.
  *
  * A single day is edited in place and opens with the last day's clients and sources
  * carried forward at their rates, counts blank, so the team only types the day's figures.
@@ -27,6 +27,36 @@ import type { Buyer, CallRecord, Campaign, Destination } from '../types'
 
 /** How far back a day looks for the last one with records to carry forward. */
 const CARRY_LOOKBACK_DAYS = 14
+
+/** The design is set in Inter, as the Dashboard is; the rest of the app stays on Poppins. */
+const INTER = "'Inter', 'Poppins', ui-sans-serif, system-ui, sans-serif"
+
+/**
+ * Put text on the clipboard. The async clipboard only exists on a secure page (https or
+ * localhost), so anywhere else this falls back to selecting the text and copying that.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch { /* refused — try the selection route */ }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    area.remove()
+  }
+}
 
 interface Loaded {
   clientRecords: CallRecord[]
@@ -102,48 +132,77 @@ export default function DailyBillingPage() {
     doc.save(`aht-daily-billing-${fileDateRange(range.from, range.to)}.pdf`)
   }
 
+  // Copy summary: the three figures as text, for pasting into a chat. The button says what
+  // happened for a moment, then goes back to its label.
+  const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle')
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
+  const copySummary = async () => {
+    if (!view) return
+    const ok = await copyText(billingSummary({
+      dateLabel,
+      clients: view.clients,
+      clientTotals: view.clientTotals,
+      traffic: showCost ? { camps: view.camps, sources: view.sources, totals: view.trafficTotals } : null,
+    }))
+    setCopied(ok ? 'done' : 'failed')
+    clearTimeout(copiedTimer.current)
+    copiedTimer.current = setTimeout(() => setCopied('idle'), 2000)
+  }
+
   const entities = (data.data?.buyers ?? []).map((b) => ({ id: b.id, code: b.code, rate: b.rate }))
+  const gain = (view?.profit ?? 0) >= 0
 
   return (
-    <div>
-      <PageHeader title="AHT Daily Billing" subtitle="Client billing vs traffic source cost — final profit report">
-        <DateRangeControl value={range} onChange={setRange} />
-        <Button variant="secondary" onClick={downloadPdf} disabled={!view}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 3v12M6 11l6 6 6-6M4 21h16" /></svg>
-          PDF
-        </Button>
-      </PageHeader>
-
-      {data.error && <p className="mb-4 text-sm text-red-400">{data.error}</p>}
-
-      {data.loading || !view ? (
-        <PageLoader label="Loading billing…" />
-      ) : (
-        <div className="space-y-6">
-          {/* The three figures */}
-          <div className={cx('grid gap-3', showCost ? 'sm:grid-cols-3' : 'sm:grid-cols-1 sm:max-w-sm')}>
-            <Figure tone="blue" label="Client Billing" value={money2(view.clientTotals.totalBill)}
-              hint={`${num(view.clientTotals.finalCount)} final count · ${num(view.clientTotals.replaced)} replaced`} />
-            {showCost && (
-              <>
-                <Figure tone="red" label="Traffic Source Cost" value={money2(view.trafficTotals.totalBill)}
-                  hint={`${num(view.trafficTotals.finalCount)} final count · ${num(view.trafficTotals.replaced)} replaced`} />
-                <Figure tone={view.profit >= 0 ? 'green' : 'red'} label="Final Profit" value={money2(view.profit)}
-                  hint={view.margin === null ? 'no client billing yet' : `${view.margin}% margin`} />
-              </>
-            )}
+    <div style={{ fontFamily: INTER }}>
+      {/* The design's one column: 712px, centred under the bar. */}
+      <div className="mx-auto w-full max-w-[712px]">
+        {/* The heading and its controls share one line at the design's width: the subtitle is
+            set a touch small and the button's text matched to it so all three fit in 712px. */}
+        <div className="mb-6 flex flex-col gap-x-2 gap-y-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-50">AHT Daily Billing</h1>
+            <p className="mt-1.5 text-[12.5px] text-slate-400">Client billing vs traffic source cost — final profit report</p>
           </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <DateRangeControl value={range} onChange={setRange} />
+            <button type="button" onClick={copySummary} disabled={!view} aria-live="polite"
+              className={cx(DATE_PILL, 'min-w-[118px] justify-center whitespace-nowrap text-[13px]! disabled:cursor-not-allowed disabled:opacity-50')}>
+              {copied === 'done' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy summary'}
+            </button>
+          </div>
+        </div>
 
-          {/* Client Billing */}
-          <section>
-            <SheetHeading
-              title="Client Billing"
-              note={<span>{num(view.clients)} {view.clients === 1 ? 'client' : 'clients'} · price high to low</span>}
-            >
-              {!single && <span className="text-slate-500">pick one day to edit</span>}
-              <Carried carry={view.carriedClient} />
-            </SheetHeading>
-            <Card className="overflow-hidden">
+        {data.error && <p className="mb-4 text-sm text-red-400">{data.error}</p>}
+
+        {data.loading || !view ? (
+          <PageLoader label="Loading billing…" />
+        ) : (
+          <div className="space-y-8">
+            {/* The three figures */}
+            <div className={cx('grid gap-3', showCost ? 'sm:grid-cols-3' : 'sm:max-w-[229px]')}>
+              <Figure tone="blue" label="Client billing" value={money2(view.clientTotals.totalBill)}
+                hint={`${num(view.clientTotals.finalCount)} final count · ${num(view.clientTotals.replaced)} replaced`} />
+              {showCost && (
+                <>
+                  <Figure tone="red" label="Traffic source cost" value={money2(view.trafficTotals.totalBill)}
+                    hint={`${num(view.trafficTotals.finalCount)} final count · ${num(view.trafficTotals.replaced)} replaced`} />
+                  <Figure tone={gain ? 'green' : 'red'} strong label="Final profit" value={money2(view.profit)}
+                    hint={view.margin === null ? 'no client billing yet' : `${view.margin}% margin`} />
+                </>
+              )}
+            </div>
+
+            {/* Client billing */}
+            <section>
+              <SheetHeading
+                tone="blue"
+                title="Client billing"
+                note={<>{num(view.clients)} {view.clients === 1 ? 'client' : 'clients'} · price high to low</>}
+              >
+                {!single && <> · pick one day to edit</>}
+                <Carried carry={view.carriedClient} />
+              </SheetHeading>
               <DailyBillingSheet
                 side="client"
                 date={range.from}
@@ -157,20 +216,19 @@ export default function DailyBillingPage() {
                 campaigns={[]}
                 onChanged={data.reload}
               />
-            </Card>
-          </section>
+            </section>
 
-          {/* Traffic Source Cost */}
-          {showCost && (
-            <section>
-              <SheetHeading
-                title="Traffic Source Cost"
-                note={<span>{num(view.camps)} {view.camps === 1 ? 'camp' : 'camps'} · {num(view.sources)} {view.sources === 1 ? 'source' : 'sources'} · price high to low</span>}
-              >
-                {!single && <span className="text-slate-500">pick one day to edit</span>}
-                <Carried carry={view.carriedTraffic} />
-              </SheetHeading>
-              <Card className="overflow-hidden">
+            {/* Traffic source cost */}
+            {showCost && (
+              <section>
+                <SheetHeading
+                  tone="red"
+                  title="Traffic source cost"
+                  note={<>{num(view.camps)} {view.camps === 1 ? 'camp' : 'camps'} · {num(view.sources)} {view.sources === 1 ? 'source' : 'sources'} · price high to low</>}
+                >
+                  {!single && <> · pick one day to edit</>}
+                  <Carried carry={view.carriedTraffic} />
+                </SheetHeading>
                 <DailyBillingSheet
                   side="traffic"
                   date={range.from}
@@ -184,33 +242,43 @@ export default function DailyBillingPage() {
                   campaigns={data.data!.campaigns}
                   onChanged={data.reload}
                 />
-              </Card>
-            </section>
-          )}
+              </section>
+            )}
 
-          {/* Final Profit */}
-          {showCost && (
-            <div className={cx(
-              'flex flex-col gap-2 rounded-xl border px-5 py-4 sm:flex-row sm:items-center sm:justify-between',
-              view.profit >= 0 ? 'border-emerald-500/30 bg-emerald-500/10' : 'border-red-500/30 bg-red-500/10',
-            )}>
-              <span className={cx('text-xs font-bold uppercase tracking-wide', view.profit >= 0 ? 'text-emerald-300' : 'text-red-300')}>Final Profit</span>
-              <span className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-                <span className="text-sm text-slate-300">{money2(view.clientTotals.totalBill)} − {money2(view.trafficTotals.totalBill)} =</span>
-                <span className={cx('text-2xl font-bold', view.profit >= 0 ? 'text-emerald-300' : 'text-red-300')}>{money2(view.profit)}</span>
-              </span>
+            <div className="space-y-3.5">
+              {/* Final profit */}
+              {showCost && (
+                <div className={cx(
+                  'bill-panel flex flex-col gap-1 rounded-xl px-5 py-3 sm:flex-row sm:items-center sm:justify-between',
+                  gain ? 'bill-green' : 'bill-red',
+                )}>
+                  <span className="bill-ink flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.1em]">
+                    <span className="bill-dot" />
+                    Final profit
+                  </span>
+                  <span className="flex flex-wrap items-baseline gap-x-2.5 tabular-nums">
+                    <span className="bill-ink text-[13px] opacity-70">{money2(view.clientTotals.totalBill)} − {money2(view.trafficTotals.totalBill)} =</span>
+                    <span className="bill-strong text-xl font-bold leading-7 tracking-tight">{money2(view.profit)}</span>
+                  </span>
+                </div>
+              )}
+
+              {/* The formulas, and the printed copy */}
+              <p className="text-xs leading-[1.7] text-slate-400">
+                <Term>Final count:</Term> Client = Answered + Missed − Replaced (auto-filled; type over it for a client whose missed calls are not billed).
+                {showCost && <> Traffic = Answered − Replaced (Replaced fills in from the Final count keyed in).</>}
+                {' '}<Term>Total bill</Term> = Final count × Rate.
+                {showCost && <> <Term>Final profit</Term> = Client billing − Traffic source cost.</>}
+                {' '}· {dateLabel} ·{' '}
+                <button type="button" onClick={downloadPdf}
+                  className="rounded-sm font-medium text-slate-300 underline decoration-white/25 underline-offset-2 hover:text-white hover:decoration-white/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40">
+                  Download PDF
+                </button>
+              </p>
             </div>
-          )}
-
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            <span className="font-semibold text-slate-400">Final Count:</span> Client = Answered + Missed − Replaced (auto-filled; type over it for a client whose missed calls are not billed)
-            {showCost && <> · Traffic = Answered − Replaced (Replaced fills in from the Final Count keyed in)</>}
-            {' '}· <span className="font-semibold text-slate-400">Total Bill</span> = Final Count × Rate
-            {showCost && <> · <span className="font-semibold text-slate-400">Final Profit</span> = Client Billing − Traffic Source Cost</>}
-            {' '}· {dateLabel}
-          </p>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -219,24 +287,36 @@ export default function DailyBillingPage() {
 function Carried({ carry }: { carry: { from: string | null; rows: unknown[] } }) {
   if (!carry.from || carry.rows.length === 0) return null
   return (
-    <span className="text-blue-300">
-      {num(carry.rows.length)} {carry.rows.length === 1 ? 'line' : 'lines'} carried from {formatDate(carry.from)} — type today's counts
-    </span>
+    <>
+      {' · '}
+      <span className="bill-ink">
+        {num(carry.rows.length)} {carry.rows.length === 1 ? 'line' : 'lines'} carried from {formatDate(carry.from)} — type today's counts
+      </span>
+    </>
   )
 }
 
-/** One of the three figures across the top — the money, with what it is made of beneath. */
-function Figure({ tone, label, value, hint }: { tone: 'blue' | 'red' | 'green'; label: string; value: ReactNode; hint: ReactNode }) {
-  const tones = {
-    blue: 'border-blue-500/25 bg-blue-500/10 text-blue-200',
-    red: 'border-red-500/25 bg-red-500/10 text-red-200',
-    green: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200',
-  }
+/** A term the footnote defines. */
+function Term({ children }: { children: ReactNode }) {
+  return <span className="font-semibold text-slate-300">{children}</span>
+}
+
+/**
+ * One of the three figures across the top — a dot and the label in the panel's tone, the
+ * money, and what it is made of beneath. `strong` paints the money in the tone too (the
+ * profit: green when there is one, red when there is not).
+ */
+function Figure({ tone, label, value, hint, strong }: {
+  tone: 'blue' | 'red' | 'green'; label: string; value: ReactNode; hint: ReactNode; strong?: boolean
+}) {
   return (
-    <div className={cx('rounded-xl border px-5 py-4', tones[tone])}>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-80">{label}</p>
-      <p className="mt-1 font-figures text-2xl font-bold tracking-tight tabular-nums text-white">{value}</p>
-      <p className="mt-0.5 text-xs text-slate-400">{hint}</p>
+    <div className={cx('bill-panel rounded-[14px] px-5 py-4', `bill-${tone}`)}>
+      <p className="bill-ink flex items-center gap-2.5 text-[11px] font-semibold uppercase leading-4 tracking-[0.1em]">
+        <span className="bill-dot" />
+        {label}
+      </p>
+      <p className={cx('mt-2.5 text-2xl font-semibold leading-[30px] tracking-tight tabular-nums', strong ? 'bill-strong' : 'text-slate-50')}>{value}</p>
+      <p className="mt-1.5 text-xs leading-4 text-slate-400">{hint}</p>
     </div>
   )
 }

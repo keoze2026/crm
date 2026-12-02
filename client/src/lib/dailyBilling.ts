@@ -287,3 +287,48 @@ export function campCount(records: CallRecord[]): number {
 export function sourceCount(records: CallRecord[]): number {
   return new Set(records.map((r) => normalizeCode(r.source)).filter((s) => s !== '')).size
 }
+
+// ── What the sheet prints ─────────────────────────────────────────────────────
+
+/**
+ * A rate as the sheet prints it: the dollar sign and the number as it was keyed, with no
+ * padding zeros — "$55", "$48.5". A roll-up's average rate is held to four decimals so a
+ * recurring fraction does not run across the column.
+ */
+export function rateLabel(rate: number | string): string {
+  const n = Number(rate) || 0
+  return `$${Math.round(n * 10000) / 10000}`
+}
+
+export interface BillingSummaryInput {
+  dateLabel: string
+  clients: number
+  clientTotals: BillingTotals
+  /** Null when the viewer may not see the cost side; the summary is then billing only. */
+  traffic: { camps: number; sources: number; totals: BillingTotals } | null
+}
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const count = new Intl.NumberFormat('en-US')
+const plural = (n: number, one: string, many: string) => `${count.format(n)} ${n === 1 ? one : many}`
+
+/**
+ * The page's three figures as plain text, for pasting into a chat or an email: one line per
+ * figure with what it is made of, the way the tiles read.
+ */
+export function billingSummary(input: BillingSummaryInput): string {
+  const ct = input.clientTotals
+  const lines = [
+    `AHT Daily Billing — ${input.dateLabel}`,
+    `Client billing: ${usd.format(ct.totalBill)} (${plural(input.clients, 'client', 'clients')} · ${count.format(ct.finalCount)} final count · ${count.format(ct.replaced)} replaced)`,
+  ]
+  if (input.traffic) {
+    const tt = input.traffic.totals
+    const margin = marginPct(ct.totalBill, tt.totalBill)
+    lines.push(
+      `Traffic source cost: ${usd.format(tt.totalBill)} (${plural(input.traffic.camps, 'camp', 'camps')} · ${plural(input.traffic.sources, 'source', 'sources')} · ${count.format(tt.finalCount)} final count · ${count.format(tt.replaced)} replaced)`,
+      `Final profit: ${usd.format(finalProfit(ct.totalBill, tt.totalBill))}${margin === null ? '' : ` (${margin}% margin)`}`,
+    )
+  }
+  return lines.join('\n')
+}

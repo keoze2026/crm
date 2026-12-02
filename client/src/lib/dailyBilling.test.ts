@@ -3,7 +3,7 @@ import type { CallRecord } from '../types'
 import {
   aggregateClientRows, aggregateTrafficRows, campCount, campsInCode, carryForward, sameLine,
   clientCount, clientCountFollowsFormula, clientFinalCount, clientRows, finalProfit, marginPct,
-  sortByPrice, sourceCount, totalBill, totalsOf, trafficFinalCount, trafficRows,
+  billingSummary, rateLabel, sortByPrice, sourceCount, totalBill, totalsOf, trafficFinalCount, trafficRows,
 } from './dailyBilling'
 
 let nextId = 1
@@ -208,5 +208,46 @@ describe('carryForward clears lines today already covers', () => {
     ]
     const today = [d('2026-11-24', { campaign_code: 'H-02 & 03', source: 'PD-02 & AA', counted: 228, rate: 48 })]
     expect(carryForward('traffic', previous, today).rows.map((r) => `${r.code}/${r.source}`)).toEqual(['L-12/CG-00'])
+  })
+})
+
+describe('rateLabel', () => {
+  it('prints a rate as keyed, without padding zeros', () => {
+    expect(rateLabel(55)).toBe('$55')
+    expect(rateLabel(48.5)).toBe('$48.5')
+    expect(rateLabel('49.50')).toBe('$49.5')
+    expect(rateLabel('')).toBe('$0')
+  })
+
+  it('holds a roll-up average to four decimals', () => {
+    expect(rateLabel(145 / 3)).toBe('$48.3333')
+  })
+})
+
+describe('billingSummary', () => {
+  const clientRecords = [client(1, 'RTG 04', 261, 6, 267, 55), client(2, 'M_US', 47, 5, 52, 52)]
+  const trafficRecords = [traffic('L-10', 'MT-00', 166, 5, 156, 49, 10), traffic('H-2-3', 'PD-1-A', 587, 33, 568, 48, 19)]
+  const clientTotals = totalsOf(clientRows(clientRecords))
+  const trafficTotals = totalsOf(trafficRows(trafficRecords))
+
+  it('reads as the three figures, each with what it is made of', () => {
+    const text = billingSummary({
+      dateLabel: '1 Dec 2026', clients: clientCount(clientRecords), clientTotals,
+      traffic: { camps: campCount(trafficRecords), sources: sourceCount(trafficRecords), totals: trafficTotals },
+    })
+    const lines = text.split('\n')
+    expect(lines[0]).toBe('AHT Daily Billing — 1 Dec 2026')
+    expect(lines[1]).toBe('Client billing: $17,389.00 (2 clients · 319 final count · 0 replaced)')
+    expect(lines[2]).toBe(`Traffic source cost: $34,908.00 (3 camps · 2 sources · 724 final count · ${trafficTotals.replaced} replaced)`)
+    expect(lines[3]).toBe('Final profit: -$17,519.00 (-100.7% margin)')
+    expect(lines).toHaveLength(4)
+  })
+
+  it('is the client billing alone for a viewer without the cost side', () => {
+    const text = billingSummary({ dateLabel: '1 Dec 2026', clients: 2, clientTotals, traffic: null })
+    expect(text.split('\n')).toEqual([
+      'AHT Daily Billing — 1 Dec 2026',
+      'Client billing: $17,389.00 (2 clients · 319 final count · 0 replaced)',
+    ])
   })
 })

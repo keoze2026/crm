@@ -3,31 +3,37 @@ import { api } from '../api/client'
 import { autoReplacement, replacementIsManual, standardizeCampaignCode } from '../lib/bundle'
 import { saveBuyer } from '../lib/buyers'
 import {
-  clientCountFollowsFormula, clientFinalCount, sameLine, totalBill, trafficFinalCount,
+  clientCountFollowsFormula, clientFinalCount, rateLabel, sameLine, totalBill, trafficFinalCount,
   type BillingRow, type BillingTotals, type CarriedRow, type LineIdentity,
 } from '../lib/dailyBilling'
 import { money2, num } from '../lib/format'
 import { useServerDraft } from '../lib/useServerDraft'
 import type { CallRecord, Campaign, Destination } from '../types'
 import { CampaignRatesPopover } from './CampaignRatesPopover'
-import { addRowCls, bandCls, cellCls, enterRow, fieldCls, headCls, missingWhen, rowCls, tableCls, theadCls } from './sheet'
+import { enterRow, missingWhen } from './sheet'
 import { Spinner, cx } from './ui'
 
 /**
  * The two tables of the AHT Daily Billing sheet — Client Billing (buyers, revenue) and
- * Traffic Source Cost (campaigns, cost) — in the printed sheet's column order:
+ * Traffic Source Cost (campaigns, cost) — to the Keoze design: a white sheet with a navy
+ * head and TOTAL band, figures only, in the printed sheet's column order:
  *
- *   Destination · Rate · Answered · Missed · Replaced · Final Count · Total Bill
- *   Camp · Source · Rate · Answered · Missed · Replaced · Final Count · Total Bill · Status
+ *   Destination · Rate · Answered · Missed · Replaced · Final · Total bill
+ *   Camp · Source · Rate · Answered · Missed · Replaced · Final · Total bill
  *
- * On a single day every row is edited in place (auto-saved when focus leaves it) and a
- * trailing empty row takes a new record, as the Daily Sheet and Campaigns sheet did. Enter
- * finishes the row being typed in and moves to that empty row (sheet.ts enterRow). A day
- * also opens with the last day's clients and sources carried forward at their rates with
- * blank counts (lib/dailyBilling carryForward): each saves once its count is typed, and
- * one left blank is simply not recorded. A carried line clears by itself the moment the
- * same destination is typed on another row, and it can be dismissed for the day with its
- * ×. Over a date range the tables show the roll-up read-only.
+ * The look lives in index.css (`.bill-card`, `table.table-billing`), where it can outrank
+ * the app's global table rules; this file only names the cells.
+ *
+ * On a single day every cell is typed into directly — it reads as plain text and outlines
+ * while the cursor is in it — and the row saves when focus leaves it. A trailing grey row
+ * takes a new record. Enter finishes the row being typed in and moves to that row (sheet.ts
+ * enterRow). A day also opens with the last day's clients and sources carried forward at
+ * their rates with blank counts (lib/dailyBilling carryForward), in the same grey: each
+ * saves once its count is typed, and one left blank is simply not recorded. A carried line
+ * clears by itself the moment the same destination is typed on another row, and it can be
+ * dismissed for the day with its ×. A row's own actions (delete, save, a camp's source
+ * rates) show when the row is pointed at or typed in. Over a date range the tables show
+ * the roll-up read-only.
  */
 
 export type Side = 'client' | 'traffic'
@@ -52,17 +58,12 @@ export interface SheetProps {
   onChanged: () => void
 }
 
-const numCell = cx(cellCls, 'text-center tabular-nums')
-const numField = cx(fieldCls, 'text-right')
-const readOnlyField = cx(numField, 'cursor-not-allowed bg-white/[0.04] text-slate-400')
-
 export default function DailyBillingSheet(p: SheetProps) {
   const client = p.side === 'client'
   const [draftKeys, setDraftKeys] = useState<number[]>([0])
   const nextKey = useRef(1)
   const requestNewRow = (key: number) =>
     setDraftKeys((k) => (k[k.length - 1] === key ? [...k, nextKey.current++] : k))
-  const addRow = () => setDraftKeys((k) => [...k, nextKey.current++])
   const dropDraft = (key: number) =>
     setDraftKeys((k) => { const r = k.filter((x) => x !== key); return r.length ? r : [nextKey.current++] })
 
@@ -78,135 +79,118 @@ export default function DailyBillingSheet(p: SheetProps) {
     && !Object.entries(typed).some(([id, t]) => id !== `carried-${c.key}` && sameLine(p.side, t, c)))
 
   const sorted = [...p.records].sort((a, b) => b.rate - a.rate || b.total_bill - a.total_bill)
-  const columns = client ? 8 : 10
+  const columns = client ? 8 : 9
 
   return (
-    <div className="overflow-x-auto">
-      <table className={cx(tableCls, client ? 'min-w-[760px]' : 'min-w-[980px]')}>
-        <colgroup>
-          {client ? (
-            <>
-              <col className="w-[18%]" />{/* Destination */}
-              <col className="w-[11%]" />{/* Rate */}
-              <col className="w-[11%]" />{/* Answered */}
-              <col className="w-[10%]" />{/* Missed */}
-              <col className="w-[10%]" />{/* Replaced */}
-              <col className="w-[11%]" />{/* Final Count */}
-              <col className="w-[18%]" />{/* Total Bill */}
-              <col className="w-[11%]" />{/* actions */}
-            </>
-          ) : (
-            <>
-              <col className="w-[11%]" />{/* Camp */}
-              <col className="w-[13%]" />{/* Source */}
-              <col className="w-[9%]" />{/* Rate */}
-              <col className="w-[9%]" />{/* Answered */}
-              <col className="w-[8%]" />{/* Missed */}
-              <col className="w-[8%]" />{/* Replaced */}
-              <col className="w-[9%]" />{/* Final Count */}
-              <col className="w-[12%]" />{/* Total Bill */}
-              <col className="w-[11%]" />{/* Status */}
-              <col className="w-[10%]" />{/* actions */}
-            </>
-          )}
-        </colgroup>
-        <thead>
-          <tr className={theadCls}>
-            <th className={headCls}>{client ? 'Destination' : 'Camp'}</th>
-            {!client && <th className={headCls}>Source</th>}
-            <th className={headCls}>Rate</th>
-            <th className={headCls}>Answered</th>
-            <th className={headCls}>Missed</th>
-            <th className={headCls}>Replaced</th>
-            <th className={headCls}>Final Count</th>
-            <th className={headCls}>Total Bill</th>
-            {!client && <th className={headCls}>Status</th>}
-            <th className={headCls} />
-          </tr>
-        </thead>
-        <tbody>
-          {p.editable
-            ? sorted.map((r) => (
-              <ExistingRow
-                key={r.id}
-                side={p.side}
-                record={r}
-                campaign={client ? undefined : (p.campaigns.find((c) => c.id === r.campaign_id) ?? fallbackCampaign(r))}
-                onChanged={p.onChanged}
-              />
-            ))
-            : p.rows.map((r) => <PrintedRow key={r.key} side={p.side} row={r} />)}
-          {p.editable && carried.map((c) => (
-            <DraftRow
-              key={`carried-${c.key}`}
-              side={p.side}
-              date={p.date}
-              entities={p.entities}
-              destinations={p.destinations}
-              initial={c}
-              onActivate={() => {}}
-              onTyped={(identity) => onTyped(`carried-${c.key}`, identity)}
-              onDismiss={() => { dismiss(c.key); forgetTyped(`carried-${c.key}`) }}
-              onSaved={() => { forgetTyped(`carried-${c.key}`); p.onChanged() }}
-            />
-          ))}
-          {p.editable && draftKeys.map((key) => (
-            <DraftRow
-              key={`draft-${key}`}
-              side={p.side}
-              date={p.date}
-              entities={p.entities}
-              destinations={p.destinations}
-              onActivate={() => requestNewRow(key)}
-              onTyped={(identity) => onTyped(`draft-${key}`, identity)}
-              onSaved={() => { forgetTyped(`draft-${key}`); dropDraft(key); p.onChanged() }}
-            />
-          ))}
-          {!p.editable && p.rows.length === 0 && (
-            <tr className={rowCls}>
-              <td colSpan={columns} className="px-3 py-6 text-center text-sm text-slate-400">
-                {client ? 'No client billing in this date range.' : 'No traffic source cost in this date range.'}
-              </td>
-            </tr>
-          )}
-        </tbody>
-        <tfoot>
-          <tr className={cx(bandCls, 'font-bold')}>
-            <td className={cx(cellCls, 'py-1.5 text-xs uppercase tracking-wide')}>Total</td>
-            {!client && (
-              <td className={cx(numCell, 'py-1.5')}>{num(p.rows.length)} {p.rows.length === 1 ? 'line' : 'lines'}</td>
+    <div className="bill-card">
+      <div className="overflow-x-auto">
+        <table className={cx('table-billing', client ? 'min-w-[640px]' : 'min-w-[680px]')}>
+          {/* The design's column widths, as shares of its 712px sheet. */}
+          <colgroup>
+            {client ? (
+              <col className="w-[23.9%]" />
+            ) : (
+              <>
+                <col className="w-[10%]" />{/* Camp */}
+                <col className="w-[13.8%]" />{/* Source */}
+              </>
             )}
-            <td className={cx(numCell, 'py-1.5 text-white/90')} title="Average rate = Total Bill ÷ Final Count">{money2(p.totals.avgRate)}</td>
-            <td className={cx(numCell, 'py-1.5')}>{num(p.totals.answered)}</td>
-            <td className={cx(numCell, 'py-1.5')}>{num(p.totals.missed)}</td>
-            <td className={cx(numCell, 'py-1.5')}>{num(p.totals.replaced)}</td>
-            <td className={cx(numCell, 'py-1.5')}>{num(p.totals.finalCount)}</td>
-            <td className={cx(numCell, 'py-1.5')}>{money2(p.totals.totalBill)}</td>
-            {!client && <td className={cellCls} />}
-            <td className={cx(cellCls, 'text-center')}>
-              {p.editable && (
-                <button type="button" onClick={addRow} title="Add row" className="rounded p-1 text-white hover:bg-white/20">
-                  <PlusIcon />
-                </button>
-              )}
-            </td>
-          </tr>
-        </tfoot>
-      </table>
+            <col className={client ? 'w-[10.7%]' : 'w-[10.6%]'} />{/* Rate */}
+            <col className={client ? 'w-[11.8%]' : 'w-[11.6%]'} />{/* Answered */}
+            <col className={client ? 'w-[9.9%]' : 'w-[9.8%]'} />{/* Missed */}
+            <col className="w-[9.9%]" />{/* Replaced */}
+            <col className="w-[10.4%]" />{/* Final */}
+            <col className={client ? 'w-[16.9%]' : 'w-[16.6%]'} />{/* Total bill */}
+            <col className={client ? 'w-[6.5%]' : 'w-[7.3%]'} />{/* actions */}
+          </colgroup>
+          <thead>
+            <tr>
+              <th className="bill-left">{client ? 'Destination' : 'Camp'}</th>
+              {!client && <th className="bill-left">Source</th>}
+              <th className="bill-left">Rate</th>
+              <th>Answered</th>
+              <th>Missed</th>
+              <th>Replaced</th>
+              <th title="Final count">Final</th>
+              <th className="bill-money">Total bill</th>
+              <th className="bill-act" aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {p.editable
+              ? sorted.map((r) => (
+                <ExistingRow
+                  key={r.id}
+                  side={p.side}
+                  record={r}
+                  campaign={client ? undefined : (p.campaigns.find((c) => c.id === r.campaign_id) ?? fallbackCampaign(r))}
+                  onChanged={p.onChanged}
+                />
+              ))
+              : p.rows.map((r) => <PrintedRow key={r.key} side={p.side} row={r} />)}
+            {p.editable && carried.map((c) => (
+              <DraftRow
+                key={`carried-${c.key}`}
+                side={p.side}
+                date={p.date}
+                entities={p.entities}
+                destinations={p.destinations}
+                initial={c}
+                onActivate={() => {}}
+                onTyped={(identity) => onTyped(`carried-${c.key}`, identity)}
+                onDismiss={() => { dismiss(c.key); forgetTyped(`carried-${c.key}`) }}
+                onSaved={() => { forgetTyped(`carried-${c.key}`); p.onChanged() }}
+              />
+            ))}
+            {p.editable && draftKeys.map((key) => (
+              <DraftRow
+                key={`draft-${key}`}
+                side={p.side}
+                date={p.date}
+                entities={p.entities}
+                destinations={p.destinations}
+                onActivate={() => requestNewRow(key)}
+                onTyped={(identity) => onTyped(`draft-${key}`, identity)}
+                onSaved={() => { forgetTyped(`draft-${key}`); dropDraft(key); p.onChanged() }}
+              />
+            ))}
+            {!p.editable && p.rows.length === 0 && (
+              <tr>
+                <td colSpan={columns} className="bill-empty">
+                  {client ? 'No client billing in this date range.' : 'No traffic source cost in this date range.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td className="bill-left bill-total-label">Total</td>
+              {!client && <td className="bill-left">{num(p.rows.length)} {p.rows.length === 1 ? 'line' : 'lines'}</td>}
+              <td className="bill-left" title="Average rate = Total bill ÷ Final count">{money2(p.totals.avgRate)}</td>
+              <td>{num(p.totals.answered)}</td>
+              <td>{num(p.totals.missed)}</td>
+              <td>{num(p.totals.replaced)}</td>
+              <td>{num(p.totals.finalCount)}</td>
+              <td className="bill-money">{money2(p.totals.totalBill)}</td>
+              <td className="bill-act" />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
   )
 }
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
-const PlusIcon = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
-const TrashIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
-const CheckIcon = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-const CrossIcon = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+const PlusIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+const TrashIcon = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
+const CheckIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 6 9 17l-5-5" /></svg>
+const CrossIcon = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M18 6 6 18M6 6l12 12" /></svg>
 
-// A campaign record always has a campaign_id, so its Status and rates controls show the
-// moment the row exists, even before the campaigns list has (re)loaded. Edits send only
-// the changed field, so this stub never writes the campaign's stored totals.
+// A campaign record always has a campaign_id, so its rates control shows the moment the
+// row exists, even before the campaigns list has (re)loaded. Edits send only the changed
+// field, so this stub never writes the campaign's stored totals.
 function fallbackCampaign(r: CallRecord): Campaign | undefined {
   if (r.campaign_id == null) return undefined
   return {
@@ -216,23 +200,15 @@ function fallbackCampaign(r: CallRecord): Campaign | undefined {
   }
 }
 
-function StatusSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const active = value === 'active'
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={cx(fieldCls, 'font-semibold', active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/15 text-red-300')}
-    >
-      <option value="active">Active</option>
-      <option value="inactive">Inactive</option>
-    </select>
-  )
-}
+// ── Cells ─────────────────────────────────────────────────────────────────────
 
-function Field({ value, onChange, placeholder, right, type = 'text', step, onBlur }: {
-  value: string; onChange: (v: string) => void; placeholder?: string; right?: boolean
-  type?: 'text' | 'number'; step?: string; onBlur?: () => void
+/** A cell typed into directly. It is styled by the table: the control is the cell's text. */
+function Field({ value, onChange, label, placeholder, type = 'text', step, bold, title, onBlur }: {
+  value: string; onChange: (v: string) => void
+  /** What the cell is, for a screen reader — the column heading. */
+  label: string
+  placeholder?: string; type?: 'text' | 'number'; step?: string; bold?: boolean; title?: string
+  onBlur?: () => void
 }) {
   return (
     <input
@@ -241,10 +217,22 @@ function Field({ value, onChange, placeholder, right, type = 'text', step, onBlu
       step={step}
       value={value}
       placeholder={placeholder}
+      aria-label={label}
+      title={title}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
-      className={right ? numField : fieldCls}
+      className={bold ? 'bill-bold' : undefined}
     />
+  )
+}
+
+/** The Rate cell: a dollar sign, then the number as keyed ("$48.5"). Blank reads "$ Rate". */
+function RateField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <span className="bill-rate" {...(value === '' ? { 'data-empty': '' } : {})}>
+      <span aria-hidden>$</span>
+      <Field type="number" step="0.01" label="Rate" placeholder="Rate" value={value} onChange={onChange} />
+    </span>
   )
 }
 
@@ -252,17 +240,16 @@ function Field({ value, onChange, placeholder, right, type = 'text', step, onBlu
 
 function PrintedRow({ side, row }: { side: Side; row: BillingRow }) {
   return (
-    <tr className={rowCls}>
-      <td className={cx(cellCls, 'py-1 font-semibold')}>{row.code}</td>
-      {side === 'traffic' && <td className={cx(cellCls, 'py-1 text-slate-300')}>{row.source}</td>}
-      <td className={cx(numCell, 'py-1 text-slate-300')}>{money2(row.rate)}</td>
-      <td className={cx(numCell, 'py-1')}>{num(row.answered)}</td>
-      <td className={cx(numCell, 'py-1 text-slate-300')}>{num(row.missed)}</td>
-      <td className={cx(numCell, 'py-1 text-slate-300')}>{num(row.replaced)}</td>
-      <td className={cx(numCell, 'py-1 font-semibold')}>{num(row.finalCount)}</td>
-      <td className={cx(numCell, 'py-1 font-semibold')}>{money2(row.totalBill)}</td>
-      {side === 'traffic' && <td className={cellCls} />}
-      <td className={cx(cellCls, 'text-center text-[11px] text-slate-400')}>
+    <tr>
+      <td className="bill-left">{row.code}</td>
+      {side === 'traffic' && <td className="bill-left">{row.source}</td>}
+      <td className="bill-left">{rateLabel(row.rate)}</td>
+      <td>{num(row.answered)}</td>
+      <td>{num(row.missed)}</td>
+      <td>{num(row.replaced)}</td>
+      <td className="bill-bold">{num(row.finalCount)}</td>
+      <td className="bill-money">{money2(row.totalBill)}</td>
+      <td className="bill-act text-[11px] text-[#94a3b8]">
         {row.records > 1 && <span title={`${row.records} records rolled into this line`}>{row.records}×</span>}
       </td>
     </tr>
@@ -351,14 +338,6 @@ function ExistingRow({ side, record, campaign, onChanged }: {
     } catch (e) { alert((e as Error).message) }
   }
 
-  const changeStatus = async (status: string) => {
-    if (!campaign || status === campaign.status) return
-    try {
-      await api.updateCampaign(campaign.id, { status, name: campaign.name, notes: campaign.notes })
-      onChanged()
-    } catch (e) { alert((e as Error).message) }
-  }
-
   const onRowBlur = () => setTimeout(() => {
     if (rowRef.current && !rowRef.current.contains(document.activeElement)) {
       save()
@@ -372,52 +351,46 @@ function ExistingRow({ side, record, campaign, onChanged }: {
   }
 
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow} className={rowCls}>
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={enterRow}>
       {client ? (
-        <td className={cellCls}>
+        <td className="bill-left">
           {record.buyer_id != null
-            ? <Field value={buyerCode} onChange={setBuyerCode} />
-            : <span className="font-semibold">{record.buyer_code ?? '—'}</span>}
+            ? <Field label="Destination" value={buyerCode} onChange={setBuyerCode} />
+            : (record.buyer_code ?? '—')}
         </td>
       ) : (
         <>
-          <td className={cellCls}>
+          <td className="bill-left">
             {campaign
-              ? <Field value={code} onChange={setCode} />
-              : <span className="font-semibold">{record.campaign_code ?? '—'}</span>}
+              ? <Field label="Camp" value={code} onChange={setCode} />
+              : (record.campaign_code ?? '—')}
           </td>
-          <td className={cellCls}><Field value={source} onChange={setSource} placeholder="Source" /></td>
+          <td className="bill-left"><Field label="Source" value={source} onChange={setSource} placeholder="Source" /></td>
         </>
       )}
-      <td className={cellCls}><Field type="number" step="0.01" right value={rate} onChange={setRate} /></td>
-      <td className={cellCls}><Field type="number" right value={answered} onChange={setAnswered} /></td>
-      <td className={cellCls}><Field type="number" right value={missed} onChange={setMissed} /></td>
-      <td className={cellCls}>
+      <td className="bill-left"><RateField value={rate} onChange={setRate} /></td>
+      <td><Field type="number" label="Answered" value={answered} onChange={setAnswered} /></td>
+      <td><Field type="number" label="Missed" value={missed} onChange={setMissed} /></td>
+      <td title={manualRep ? undefined : 'Auto-filled: Answered − Final count'}>
         {manualRep
-          ? <Field type="number" right value={replacement} onChange={setReplacement} />
-          : <input type="number" value={effRep} readOnly tabIndex={-1} title="Auto-filled: Answered − Final Count" className={readOnlyField} />}
+          ? <Field type="number" label="Replaced" value={replacement} onChange={setReplacement} />
+          : num(effRep)}
       </td>
-      <td className={cellCls}>
-        <input
-          type="number" min="0"
+      <td>
+        <Field
+          type="number" bold label="Final count"
           value={manualCounted ? counted : String(effCounted)}
-          onChange={(e) => { setCountedTouched(true); setCounted(e.target.value) }}
+          onChange={(v) => { setCountedTouched(true); setCounted(v) }}
           title={client ? 'Answered + Missed − Replaced — type over it for a client whose missed calls are not billed' : 'Answered − Replaced'}
-          className={cx(numField, 'font-semibold', !manualCounted && 'text-blue-200')}
         />
       </td>
-      <td className={cx(numCell, 'font-semibold')}>{money2(total)}</td>
-      {!client && (
-        <td className={cellCls}>
-          {campaign ? <StatusSelect value={campaign.status} onChange={changeStatus} /> : <span className="text-slate-400">—</span>}
-        </td>
-      )}
-      <td className={cx(cellCls, 'text-center')}>
-        <div className="flex items-center justify-center gap-1">
+      <td className="bill-money">{money2(total)}</td>
+      <td className="bill-act">
+        <div className="bill-actions" {...(busy || dirty ? { 'data-show': '' } : {})}>
           {!client && campaign && <CampaignRatesPopover campaign={campaign} onSaved={onChanged} />}
           {busy ? <Spinner className="h-4 w-4" /> : dirty
-            ? <button type="button" onClick={save} title="Save changes" className="rounded p-1 text-green-400 hover:bg-green-500/15"><CheckIcon /></button>
-            : <button type="button" onClick={del} title="Delete" className="rounded p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"><TrashIcon /></button>}
+            ? <button type="button" onClick={save} title="Save changes" aria-label="Save changes" className="bill-btn bill-btn-ok"><CheckIcon /></button>
+            : <button type="button" onClick={del} title="Delete" aria-label="Delete this record" className="bill-btn bill-btn-danger"><TrashIcon /></button>}
         </div>
       </td>
     </tr>
@@ -514,60 +487,78 @@ function DraftRow({ side, date, entities, destinations, initial, onActivate, onT
     if (rowRef.current && !rowRef.current.contains(document.activeElement)) save()
   }, 0)
 
+  // The row's plus records it. On a row that is not ready yet it shows what the row is
+  // waiting for instead: the cursor goes to the cell still missing.
+  const add = () => {
+    if (complete) { void save(); return }
+    const row = rowRef.current
+    const cell = row?.querySelector('[data-missing] input') ?? row?.querySelector('input')
+    if (cell instanceof HTMLElement) cell.focus()
+  }
+
+  // Counts not typed yet read as a grey 0, the same as the blank row's placeholders.
+  const untouched = answered === '' && missed === ''
+
   // Enter lands on the empty row, never on a carried line: a carried line is last day's
   // entry waiting for today's count, not somewhere to start a new one.
   return (
-    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => enterRow(e, save)} className={addRowCls}
+    <tr ref={rowRef} onBlur={onRowBlur} onKeyDown={(e) => enterRow(e, save)} className="bill-add"
       {...(carried ? {} : { 'data-new-row': '' })}
       title={carried ? 'Carried from the last day — type today\'s counts to record it' : undefined}>
-      <td className={cellCls} {...missingWhen(typedCode === '')}>
-        <Field value={code} onChange={onCodeType} placeholder={client ? 'Destination' : 'Camp'}
+      <td className="bill-left" {...missingWhen(typedCode === '')}>
+        <Field label={client ? 'Destination' : 'Camp'} value={code} onChange={onCodeType}
+          placeholder={client ? 'Add destination' : 'New'}
           onBlur={() => { if (!client && code.trim()) setCode(standardizeCampaignCode(code)) }} />
       </td>
-      {!client && <td className={cellCls}><Field value={source} onChange={onSourceType} placeholder="Source" /></td>}
-      <td className={cellCls}><Field type="number" step="0.01" right value={rate} onChange={(v) => { rateTouched.current = true; setRate(v) }} /></td>
+      {!client && <td className="bill-left"><Field label="Source" value={source} onChange={onSourceType} placeholder="Source" /></td>}
+      <td className="bill-left"><RateField value={rate} onChange={(v) => { rateTouched.current = true; setRate(v) }} /></td>
       {/* The code is there but the row still has no count to bill: Answered is what it needs. */}
-      <td className={cellCls} {...missingWhen(typedCode !== '' && !complete)}><Field type="number" right value={answered} onChange={setAnswered} /></td>
-      <td className={cellCls}><Field type="number" right value={missed} onChange={setMissed} /></td>
-      <td className={cellCls}>
+      <td {...missingWhen(typedCode !== '' && !complete)}><Field type="number" label="Answered" placeholder="0" value={answered} onChange={setAnswered} /></td>
+      <td><Field type="number" label="Missed" placeholder="0" value={missed} onChange={setMissed} /></td>
+      <td title={manualRep ? undefined : 'Auto-filled: Answered − Final count'}>
         {manualRep
-          ? <Field type="number" right value={replacement} onChange={setReplacement} />
-          : <input type="number" value={effRep} readOnly tabIndex={-1} title="Auto-filled: Answered − Final Count" className={readOnlyField} />}
+          ? <Field type="number" label="Replaced" placeholder="0" value={replacement} onChange={setReplacement} />
+          : <span className={untouched ? 'text-[#a8afbc]' : undefined}>{num(effRep)}</span>}
       </td>
-      <td className={cellCls}>
-        <input
-          type="number" min="0"
-          value={countedTouched ? counted : (answered === '' && missed === '' ? '' : String(effCounted))}
-          placeholder="auto"
-          onChange={(e) => { setCountedTouched(true); setCounted(e.target.value) }}
-          className={cx(numField, 'font-semibold', !countedTouched && 'text-blue-200')}
+      <td>
+        <Field
+          type="number" bold label="Final count" placeholder="auto"
+          value={countedTouched ? counted : (untouched ? '' : String(effCounted))}
+          onChange={(v) => { setCountedTouched(true); setCounted(v) }}
         />
       </td>
-      <td className={cx(numCell, 'font-semibold')}>{money2(total)}</td>
-      {!client && <td className={cellCls} />}
-      <td className={cx(cellCls, 'text-center')}>
-        {busy ? <Spinner className="h-4 w-4" /> : carried && !complete && onDismiss ? (
-          <button type="button" onClick={onDismiss} title="Not today — hide this carried line"
-            className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white">
-            <CrossIcon />
-          </button>
-        ) : (
-          <button type="button" onClick={save} disabled={!complete} title="Save row"
-            className={cx('rounded p-1', complete ? 'text-green-400 hover:bg-green-500/15' : 'cursor-not-allowed text-slate-500')}>
-            <CheckIcon />
-          </button>
-        )}
+      <td className="bill-money">{money2(total)}</td>
+      <td className="bill-act">
+        <div className="bill-actions" data-show="">
+          {busy ? <Spinner className="h-4 w-4" /> : carried && !complete && onDismiss ? (
+            <button type="button" onClick={onDismiss} title="Not today — hide this carried line" aria-label="Hide this carried line" className="bill-btn">
+              <CrossIcon />
+            </button>
+          ) : (
+            <button type="button" onClick={add} title={complete ? 'Add this row' : 'Fill in the row to add it'} aria-label="Add this row" className="bill-btn bill-btn-add">
+              <PlusIcon />
+            </button>
+          )}
+        </div>
       </td>
     </tr>
   )
 }
 
-/** The heading over each table: its name and the counts the printed sheet carries. */
-export function SheetHeading({ title, note, children }: { title: string; note: ReactNode; children?: ReactNode }) {
+/**
+ * The heading over each table: a dot in the table's tone, its name, and on the right the
+ * counts the printed sheet carries, then whatever else the page has to say about the table.
+ */
+export function SheetHeading({ tone, title, note, children }: {
+  tone: 'blue' | 'red'; title: string; note: ReactNode; children?: ReactNode
+}) {
   return (
-    <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-      <h2 className="text-base font-semibold text-slate-50">{title}</h2>
-      <div className="flex items-center gap-3 text-xs text-slate-400">{note}{children}</div>
+    <div className={cx('mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1', tone === 'blue' ? 'bill-blue' : 'bill-red')}>
+      <h2 className="flex items-center gap-2.5 text-[15px] font-semibold text-slate-100">
+        <span className="bill-dot" />
+        {title}
+      </h2>
+      <p className="text-[11.5px] text-slate-400">{note}{children}</p>
     </div>
   )
 }
