@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { CallRecord } from '../types'
 import {
   aggregateClientRows, aggregateTrafficRows, campCount, campsInCode, carryForward, sameLine,
-  clientCount, clientCountFollowsFormula, clientFinalCount, clientRows, finalProfit, marginPct,
-  billingSummary, rateLabel, recordHasCalls, rowHasCalls, sortByPrice, sourceCount, totalBill, totalsOf, trafficFinalCount, trafficRows,
+  clientCount, clientFinalCount, clientRows, countBasis, defaultBasis, finalCountFrom, finalProfit, marginPct,
+  billingSummary, rateLabel, recordHasCalls, rowHasCalls, sortByPrice, sourceCount, totalBill, totalsOf,
+  trafficFinalCount, trafficRows, typedBasis, wholeCount, withUnsaved,
 } from './dailyBilling'
 
 let nextId = 1
@@ -49,10 +50,97 @@ describe('formulas', () => {
     expect(marginPct(100, 150)).toBe(-50)
   })
 
-  it('knows when a stored client count still follows the formula', () => {
-    // RTG 06: 34 + 8 = 42 — formula. RTG 15: 100 + 8 billed as 100 — typed over.
-    expect(clientCountFollowsFormula({ answered: 34, missed: 8, replacement: 0, counted: 42 })).toBe(true)
-    expect(clientCountFollowsFormula({ answered: 100, missed: 8, replacement: 0, counted: 100 })).toBe(false)
+  it('reads a cell as a whole count, never negative', () => {
+    expect(wholeCount('12')).toBe(12)
+    expect(wholeCount('12.9')).toBe(12)
+    expect(wholeCount('-4')).toBe(0)
+    expect(wholeCount('')).toBe(0)
+    expect(wholeCount('abc')).toBe(0)
+  })
+})
+
+describe('what a Final Count is counted from', () => {
+  const stored = (answered: number, missed: number, replacement: number, counted: number) => ({ answered, missed, replacement, counted })
+
+  it('starts a new line on its side’s own formula', () => {
+    expect(defaultBasis('client')).toEqual({ kind: 'answered+missed' })
+    expect(defaultBasis('traffic')).toEqual({ kind: 'answered' })
+  })
+
+  it('reads a client record back: every call billed, answered only, or a keyed count', () => {
+    // RTG 06: 34 + 8 = 42. RTG 15: 100 answered + 8 missed billed as 100.
+    expect(countBasis('client', stored(34, 8, 0, 42))).toEqual({ kind: 'answered+missed' })
+    expect(countBasis('client', stored(100, 8, 0, 100))).toEqual({ kind: 'answered' })
+    expect(countBasis('client', stored(100, 8, 5, 95))).toEqual({ kind: 'answered' })
+    expect(countBasis('client', stored(100, 8, 2, 88))).toEqual({ kind: 'fixed', count: 90 })
+    // No missed calls: both readings agree, and the side's own formula is the one kept.
+    expect(countBasis('client', stored(5, 0, 0, 5))).toEqual({ kind: 'answered+missed' })
+    // Replaced past everything there was: still the formula, held at zero.
+    expect(countBasis('client', stored(5, 0, 9, 0))).toEqual({ kind: 'answered+missed' })
+  })
+
+  it('reads a traffic record back the same way, its own formula first', () => {
+    expect(countBasis('traffic', stored(16, 3, 3, 13))).toEqual({ kind: 'answered' })
+    expect(countBasis('traffic', stored(294, 0, 0, 294))).toEqual({ kind: 'answered' })
+    expect(countBasis('traffic', stored(797, 60, 0, 857))).toEqual({ kind: 'answered+missed' })
+    expect(countBasis('traffic', stored(16, 3, 0, 10))).toEqual({ kind: 'fixed', count: 10 })
+    expect(countBasis('traffic', stored(16, 0, 4, 10))).toEqual({ kind: 'fixed', count: 14 })
+  })
+
+  it('gives back the stored count for every record, whatever it was counted from', () => {
+    for (const side of ['client', 'traffic'] as const) {
+      for (const r of [stored(34, 8, 0, 42), stored(100, 8, 0, 100), stored(100, 8, 2, 88), stored(5, 0, 9, 0), stored(0, 0, 0, 0), stored(16, 3, 0, 40), stored(7, 2, 30, 1)]) {
+        expect(finalCountFrom(countBasis(side, r), r.answered, r.missed, r.replacement)).toBe(r.counted)
+      }
+    }
+  })
+
+  it('takes Replaced off the count on every basis — a typed-over count included', () => {
+    // A49: 153 answered + 2 missed billed as 153. Three replaced leaves 150, not 153.
+    const a49 = countBasis('client', stored(153, 2, 0, 153))
+    expect(finalCountFrom(a49, 153, 2, 3)).toBe(150)
+    // Its Answered still moves it; its Missed, which is not billed, does not.
+    expect(finalCountFrom(a49, 160, 9, 3)).toBe(157)
+
+    const formula = countBasis('client', stored(24, 6, 0, 30))
+    expect(finalCountFrom(formula, 24, 6, 2)).toBe(28)
+    expect(finalCountFrom(formula, 24, 7, 2)).toBe(29)
+
+    // A keyed count that is neither formula: Replaced comes off what it stood at.
+    const keyed = countBasis('client', stored(100, 8, 2, 88))
+    expect(finalCountFrom(keyed, 100, 8, 2)).toBe(88)
+    expect(finalCountFrom(keyed, 100, 8, 5)).toBe(85)
+    expect(finalCountFrom(keyed, 100, 8, 0)).toBe(90)
+    expect(finalCountFrom(keyed, 100, 8, 500)).toBe(0)
+  })
+
+  it('lets a count typed into the cell stand, and a later Replaced come off it', () => {
+    // Typed 100 with nothing replaced; then 4 replaced.
+    expect(finalCountFrom(typedBasis('100', 0), 120, 5, 0)).toBe(100)
+    expect(finalCountFrom(typedBasis('100', 0), 120, 5, 4)).toBe(96)
+    // Typed 95 while 5 were already replaced: 95 as typed, and one more replaced makes 94.
+    expect(finalCountFrom(typedBasis('95', 5), 120, 5, 5)).toBe(95)
+    expect(finalCountFrom(typedBasis('95', 5), 120, 5, 6)).toBe(94)
+  })
+})
+
+describe('totals while a row is being typed', () => {
+  const saved = totalsOf([
+    { key: 'a', code: 'A', source: '', rate: 50, answered: 10, missed: 2, replaced: 0, finalCount: 12, totalBill: 600, records: 1 },
+    { key: 'b', code: 'B', source: '', rate: 40, answered: 5, missed: 0, replaced: 0, finalCount: 5, totalBill: 200, records: 1 },
+  ])
+
+  it('is the saved totals when nothing is unsaved', () => {
+    expect(withUnsaved(saved, [])).toEqual(saved)
+  })
+
+  it('adds an edited row’s change and a new row’s figures, and re-works the average rate', () => {
+    const t = withUnsaved(saved, [
+      { answered: 0, missed: 0, replaced: 3, finalCount: -3, totalBill: -150 },   // A: three replaced
+      { answered: 20, missed: 0, replaced: 0, finalCount: 20, totalBill: 200 },   // a new line at $10
+    ])
+    expect(t).toMatchObject({ answered: 35, missed: 2, replaced: 3, finalCount: 34, totalBill: 850 })
+    expect(t.avgRate).toBeCloseTo(850 / 34, 10)
   })
 })
 
@@ -88,21 +176,24 @@ describe('rows and totals', () => {
     expect(rtg04.rate).toBeCloseTo(17055 / 311, 10)
   })
 
-  it('shows traffic lines with the auto-filled Replaced and rolls them up by camp + source', () => {
+  it('shows traffic lines with the Replaced as stored and rolls them up by camp + source', () => {
     const recs = [
       traffic('L-11', 'TB-00', 294, 4, 294, 48),
-      traffic('H-08 & 09', 'YY-01 & 02', 16, 3, 13, 46),
-      traffic('PD', 'PDSO', 20, 0, 18, 10, 5),            // excluded source: Replaced stays as typed
-      traffic('L-11', 'tb 00', 6, 0, 6, 48),               // same camp + source, keyed differently
+      traffic('H-08 & 09', 'YY-01 & 02', 16, 3, 13, 46, 3),
+      traffic('PD', 'PDSO', 20, 0, 18, 10, 5),            // count typed over: Replaced stays as typed
+      traffic('L-11', 'tb 00', 6, 0, 4, 48, 2),            // same camp + source, keyed differently
+      traffic('C-01', 'OLD', 12, 0, 9, 5),                 // count stored, Replaced never keyed
     ]
     const dayRows = trafficRows(recs)
-    expect(dayRows.map((r) => r.code)).toEqual(['L-11', 'L-11', 'H-08 & 09', 'PD'])
+    expect(dayRows.map((r) => r.code)).toEqual(['L-11', 'L-11', 'H-08 & 09', 'PD', 'C-01'])
     expect(dayRows.find((r) => r.source === 'YY-01 & 02')!.replaced).toBe(3)
     expect(dayRows.find((r) => r.source === 'PDSO')!.replaced).toBe(5)
+    expect(dayRows.find((r) => r.source === 'OLD')!).toMatchObject({ replaced: 0, finalCount: 9 })
 
     const rolled = aggregateTrafficRows(recs)
-    expect(rolled).toHaveLength(3)
-    expect(rolled[0]).toMatchObject({ code: 'L-11', source: 'TB-00', answered: 300, finalCount: 300, totalBill: 14400, records: 2 })
+    expect(rolled).toHaveLength(4)
+    expect(rolled[0]).toMatchObject({ code: 'L-11', source: 'TB-00', answered: 300, replaced: 2, finalCount: 298, totalBill: 14304, records: 2 })
+    expect(totalsOf(rolled).replaced).toBe(10)
   })
 
   it('sorts by rate, then bill, then code', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import DailyBillingSheet, { SheetHeading } from '../components/DailyBillingSheet'
@@ -6,7 +6,8 @@ import { DATE_PILL, DateRangeControl, type Range } from '../components/DateRange
 import { PageLoader, cx } from '../components/ui'
 import {
   aggregateClientRows, aggregateTrafficRows, billingSummary, campCount, carryForward, clientCount,
-  clientRows, finalProfit, marginPct, recordHasCalls, rowHasCalls, sourceCount, totalsOf, trafficRows,
+  clientRows, finalProfit, marginPct, recordHasCalls, rowHasCalls, sourceCount, totalsOf, trafficRows, withUnsaved,
+  type Figures,
 } from '../lib/dailyBilling'
 import { buildDailyBillingPdf } from '../lib/dailyBillingPdf'
 import { daysBeforeIso, fileDateRange, formatDate, formatRangeLong, money2, num, todayRange } from '../lib/format'
@@ -120,11 +121,38 @@ export default function DailyBillingPage() {
     }
   }, [data.data, single])
 
+  // What the rows on screen hold that is not saved yet, by table and row. The TOTAL bands,
+  // the three figures and the profit are shown with it added in, so the page adds up at
+  // every moment of typing a row — not only once the row has saved. Each row takes its own
+  // entry back when it saves, is dropped, or leaves the screen.
+  const [unsaved, setUnsaved] = useState<Record<string, Figures>>({})
+  const reportUnsaved = useCallback((key: string, figures: Figures | null) => setUnsaved((u) => {
+    if (figures === null) {
+      if (!(key in u)) return u
+      const rest = { ...u }
+      delete rest[key]
+      return rest
+    }
+    return { ...u, [key]: figures }
+  }), [])
+  const unsavedOf = (side: 'client' | 'traffic') =>
+    Object.entries(unsaved).filter(([key]) => key.startsWith(`${side}:`)).map(([, figures]) => figures)
+  const live = view && (() => {
+    const clientTotals = withUnsaved(view.clientTotals, unsavedOf('client'))
+    const trafficTotals = withUnsaved(view.trafficTotals, unsavedOf('traffic'))
+    return {
+      clientTotals, trafficTotals,
+      profit: finalProfit(clientTotals.totalBill, trafficTotals.totalBill),
+      margin: marginPct(clientTotals.totalBill, trafficTotals.totalBill),
+    }
+  })()
+
   const dateLabel = single ? formatRangeLong(range.from, range.from) : formatRangeLong(range.from, range.to)
 
   const downloadPdf = () => {
     if (!view) return
-    // The printed copy lists the lines that had calls; the totals are the same either way.
+    // The printed copy is of what is saved, and lists the lines that had calls; the totals
+    // are the same either way.
     const doc = buildDailyBillingPdf({
       dateLabel,
       client: view.client.filter(rowHasCalls), clientTotals: view.clientTotals, clients: view.clients,
@@ -141,12 +169,12 @@ export default function DailyBillingPage() {
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
   const copySummary = async () => {
-    if (!view) return
+    if (!view || !live) return
     const ok = await copyText(billingSummary({
       dateLabel,
       clients: view.clients,
-      clientTotals: view.clientTotals,
-      traffic: showCost ? { camps: view.camps, sources: view.sources, totals: view.trafficTotals } : null,
+      clientTotals: live.clientTotals,
+      traffic: showCost ? { camps: view.camps, sources: view.sources, totals: live.trafficTotals } : null,
     }))
     setCopied(ok ? 'done' : 'failed')
     clearTimeout(copiedTimer.current)
@@ -154,7 +182,7 @@ export default function DailyBillingPage() {
   }
 
   const entities = (data.data?.buyers ?? []).map((b) => ({ id: b.id, code: b.code, rate: b.rate }))
-  const gain = (view?.profit ?? 0) >= 0
+  const gain = (live?.profit ?? 0) >= 0
 
   return (
     <div style={{ fontFamily: INTER }}>
@@ -178,20 +206,20 @@ export default function DailyBillingPage() {
 
         {data.error && <p className="mb-4 text-sm text-red-400">{data.error}</p>}
 
-        {data.loading || !view ? (
+        {data.loading || !view || !live ? (
           <PageLoader label="Loading billing…" />
         ) : (
           <div className="space-y-8">
             {/* The three figures */}
             <div className={cx('grid gap-3', showCost ? 'sm:grid-cols-3' : 'sm:max-w-[229px]')}>
-              <Figure tone="blue" label="Client billing" value={money2(view.clientTotals.totalBill)}
-                hint={`${num(view.clientTotals.finalCount)} final count · ${num(view.clientTotals.replaced)} replaced`} />
+              <Figure tone="blue" label="Client billing" value={money2(live.clientTotals.totalBill)}
+                hint={`${num(live.clientTotals.finalCount)} final count · ${num(live.clientTotals.replaced)} replaced`} />
               {showCost && (
                 <>
-                  <Figure tone="red" label="Traffic source cost" value={money2(view.trafficTotals.totalBill)}
-                    hint={`${num(view.trafficTotals.finalCount)} final count · ${num(view.trafficTotals.replaced)} replaced`} />
-                  <Figure tone={gain ? 'green' : 'red'} strong label="Final profit" value={money2(view.profit)}
-                    hint={view.margin === null ? 'no client billing yet' : `${view.margin}% margin`} />
+                  <Figure tone="red" label="Traffic source cost" value={money2(live.trafficTotals.totalBill)}
+                    hint={`${num(live.trafficTotals.finalCount)} final count · ${num(live.trafficTotals.replaced)} replaced`} />
+                  <Figure tone={gain ? 'green' : 'red'} strong label="Final profit" value={money2(live.profit)}
+                    hint={live.margin === null ? 'no client billing yet' : `${live.margin}% margin`} />
                 </>
               )}
             </div>
@@ -212,12 +240,13 @@ export default function DailyBillingPage() {
                 editable={single}
                 records={data.data!.clientRecords}
                 rows={view.client}
-                totals={view.clientTotals}
+                totals={live.clientTotals}
                 carried={view.carriedClient.rows}
                 entities={entities}
                 destinations={[]}
                 campaigns={[]}
                 onChanged={data.reload}
+                onUnsaved={(row, figures) => reportUnsaved('client:' + row, figures)}
               />
             </section>
 
@@ -238,12 +267,13 @@ export default function DailyBillingPage() {
                   editable={single}
                   records={data.data!.trafficRecords}
                   rows={view.traffic}
-                  totals={view.trafficTotals}
+                  totals={live.trafficTotals}
                   carried={view.carriedTraffic.rows}
                   entities={[]}
                   destinations={data.data!.destinations}
                   campaigns={data.data!.campaigns}
                   onChanged={data.reload}
+                  onUnsaved={(row, figures) => reportUnsaved('traffic:' + row, figures)}
                 />
               </section>
             )}
@@ -260,8 +290,8 @@ export default function DailyBillingPage() {
                     Final profit
                   </span>
                   <span className="flex flex-wrap items-baseline gap-x-2.5 tabular-nums">
-                    <span className="bill-ink text-[13px] opacity-70">{money2(view.clientTotals.totalBill)} − {money2(view.trafficTotals.totalBill)} =</span>
-                    <span className="bill-strong text-xl font-bold leading-7 tracking-tight">{money2(view.profit)}</span>
+                    <span className="bill-ink text-[13px] opacity-70">{money2(live.clientTotals.totalBill)} − {money2(live.trafficTotals.totalBill)} =</span>
+                    <span className="bill-strong text-xl font-bold leading-7 tracking-tight">{money2(live.profit)}</span>
                   </span>
                 </div>
               )}
@@ -269,7 +299,8 @@ export default function DailyBillingPage() {
               {/* The formulas, and the printed copy */}
               <p className="text-xs leading-[1.7] text-slate-400">
                 <Term>Final count:</Term> Client = Answered + Missed − Replaced (auto-filled; type over it for a client whose missed calls are not billed).
-                {showCost && <> Traffic = Answered − Replaced (Replaced fills in from the Final count keyed in).</>}
+                {showCost && <> Traffic = Answered − Replaced (auto-filled; type over it for a source billed on a different count).</>}
+                {' '}Replaced always comes off the Final count, a typed-over one included.
                 {' '}<Term>Total bill</Term> = Final count × Rate.
                 {showCost && <> <Term>Final profit</Term> = Client billing − Traffic source cost.</>}
                 {' '}· {dateLabel} ·{' '}

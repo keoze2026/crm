@@ -170,7 +170,7 @@ describe('records', () => {
     expect(bundled.map((r) => ({ camp: r.camp, counted: r.counted, total_bill: r.total_bill, replacement: r.replacement, answered: r.answered, missed: r.missed, rate: r.rate })))
       .toEqual(report.campaigns.map((r) => ({ camp: r.camp, counted: r.counted, total_bill: r.total_bill, replacement: r.replacement, answered: r.answered, missed: r.missed, rate: r.rate })))
     expect(bundled.map((r) => r.source.toUpperCase())).toEqual(report.campaigns.map((r) => r.destination.toUpperCase()))
-    expect(bundled.find((r) => r.source === 'PDSO')?.replacement).toBe(3) // manual source keeps the typed value
+    expect(bundled.find((r) => r.source === 'PDSO')?.replacement).toBe(3) // the typed value, as stored
     expect(bundled.find((r) => r.camp === 'C-03')?.count).toBe(2)
   })
 })

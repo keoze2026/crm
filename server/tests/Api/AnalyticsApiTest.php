@@ -327,10 +327,10 @@ final class AnalyticsApiTest extends ApiTestCase
             ['code' => 'ACME', 'answered' => 60, 'missed' => 10, 'replacement' => 0, 'counted' => 30, 'total_bill' => 225, 'rate' => 7.5],
         ], $j['buyers']);
 
-        // Replacement auto-fills as max(0, answered − counted) except for PDSO (hand-entered).
+        // Replacement is the stored figure for every source — never answered − counted.
         $this->assertEquals([
             ['camp' => 'C-03', 'destination' => 'PDSO', 'answered' => 20, 'missed' => 0, 'replacement' => 3, 'counted' => 10, 'total_bill' => 50, 'rate' => 5],
-            ['camp' => 'C-03', 'destination' => 'DXTST', 'answered' => 35, 'missed' => 5, 'replacement' => 15, 'counted' => 20, 'total_bill' => 80, 'rate' => 4],
+            ['camp' => 'C-03', 'destination' => 'DXTST', 'answered' => 35, 'missed' => 5, 'replacement' => 1, 'counted' => 20, 'total_bill' => 80, 'rate' => 4],
             ['camp' => 'C-05', 'destination' => 'DXTST', 'answered' => 25, 'missed' => 0, 'replacement' => 0, 'counted' => 25, 'total_bill' => 50, 'rate' => 2],
         ], $j['campaigns']);
 
@@ -348,7 +348,7 @@ final class AnalyticsApiTest extends ApiTestCase
         $this->assertSame(2, $ct['destinations']);
         $this->assertEquals(80, $ct['answered']);
         $this->assertEquals(5, $ct['missed']);
-        $this->assertEquals(18, $ct['replacement']);
+        $this->assertEquals(4, $ct['replacement']);
         $this->assertEquals(55, $ct['counted']);
         $this->assertEquals(180, $ct['total_bill']);
         $this->assertEqualsWithDelta(180 / 55, $ct['rate'], 1e-9);
@@ -373,9 +373,9 @@ final class AnalyticsApiTest extends ApiTestCase
         $b = self::seedCampaign('C 03');
         $z = self::seedCampaign('C-07');
         $buyer = self::seedBuyer('IDLE', 5.0);
-        self::seedCampaignRecord($a, 'DXTST', '2026-05-04', 10, 2.0, 12);
+        self::seedCampaignRecord($a, 'DXTST', '2026-05-04', 10, 2.0, 12, 0, 2);
         self::seedCampaignRecord($a, 'DXTST', '2026-05-05', 10, 2.0, 10);
-        self::seedCampaignRecord($b, 'dx-tst', '2026-05-06', 5, 2.0, 9);
+        self::seedCampaignRecord($b, 'dx-tst', '2026-05-06', 5, 2.0, 9, 0, 4);
         self::seedCampaignRecord($z, 'ZERO', '2026-05-06', 0, 9.0, 40);
         self::seedBuyerRecord($buyer, '2026-05-06', 0, 5.0, 7, 1);
 
@@ -391,7 +391,7 @@ final class AnalyticsApiTest extends ApiTestCase
         $this->assertEquals(31, $row['answered']);
         $this->assertEquals(25, $row['counted']);
         $this->assertEquals(50, $row['total_bill']);
-        $this->assertEquals(6, $row['replacement']); // (12-10) + (10-10) + (9-5)
+        $this->assertEquals(6, $row['replacement']); // stored: 2 + 0 + 4
         $this->assertSame(1, $j['campaign_totals']['camps']);
         $this->assertSame(1, $j['campaign_totals']['destinations']);
 

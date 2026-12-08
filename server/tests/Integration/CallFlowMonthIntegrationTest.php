@@ -55,9 +55,9 @@ final class CallFlowMonthIntegrationTest extends ApiTestCase
         $this->records['b6'] = $this->record(['record_type' => 'buyer', 'record_date' => '2026-07-31', 'buyer_id' => $this->buyers['RTG 04'], 'answered' => 4, 'missed' => 0, 'counted' => 3], 30.0, 90);
 
         // Cost side. c1 finds C-03 from a spaced variant, c3 seeds a new source, c4 creates C-11.
-        $this->records['c1'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-03', 'campaign_code' => 'C 03', 'source' => 'AdsTerra', 'answered' => 18, 'missed' => 2, 'counted' => 9], 12.0, 108);
-        $this->records['c2'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-04', 'campaign_id' => $this->campaigns['C-07'], 'source' => 'PropAds', 'answered' => 10, 'missed' => 1, 'counted' => 7], 8.0, 56);
-        $this->records['c3'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-05', 'campaign_code' => 'c-3', 'source' => 'NewSrc', 'rate' => 5, 'answered' => 6, 'missed' => 0, 'counted' => 4], 5.0, 20);
+        $this->records['c1'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-03', 'campaign_code' => 'C 03', 'source' => 'AdsTerra', 'answered' => 18, 'missed' => 2, 'replacement' => 9, 'counted' => 9], 12.0, 108);
+        $this->records['c2'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-04', 'campaign_id' => $this->campaigns['C-07'], 'source' => 'PropAds', 'answered' => 10, 'missed' => 1, 'replacement' => 3, 'counted' => 7], 8.0, 56);
+        $this->records['c3'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-05', 'campaign_code' => 'c-3', 'source' => 'NewSrc', 'rate' => 5, 'answered' => 6, 'missed' => 0, 'replacement' => 2, 'counted' => 4], 5.0, 20);
         $this->records['c4'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-08-10', 'campaign_code' => 'C-11', 'source' => 'AdsTerra', 'answered' => 2, 'missed' => 0, 'counted' => 2], 12.0, 24);
         $this->records['c5'] = $this->record(['record_type' => 'campaign', 'record_date' => '2026-09-01', 'campaign_id' => $this->campaigns['C-07'], 'source' => 'PropAds', 'answered' => 5, 'missed' => 0, 'counted' => 5], 8.0, 40);
 
@@ -228,7 +228,7 @@ final class CallFlowMonthIntegrationTest extends ApiTestCase
         $this->assertSame(3, $cr['campaign_totals']['destinations']);
         $this->assertEquals(23, $cr['campaign_totals']['counted']);
         $this->assertEquals(220, $cr['campaign_totals']['total_bill']);
-        // Replacement is auto-filled per record as max(0, answered − counted): 9 + 3 + 2 + 0.
+        // Replacement is the figure keyed in with each record: 9 + 3 + 2 + 0.
         $this->assertEquals(14, $cr['campaign_totals']['replacement']);
         // The cost rows re-add to top-campaigns' per-campaign totals.
         $perCamp = [];

@@ -1,4 +1,4 @@
-import { bundleCampaignRecords, effectiveCampaignReplacement, normalizeCode } from './bundle'
+import { bundleCampaignRecords, normalizeCode } from './bundle'
 import type { CallRecord } from '../types'
 
 /**
@@ -8,10 +8,12 @@ import type { CallRecord } from '../types'
  *
  *   Client  Final Count = Answered + Missed − Replaced   (auto-filled; typed over for a
  *                                                          client whose missed calls don't count)
- *   Traffic Final Count = Answered − Replaced              (Replaced is derived from the Final
- *                                                          Count that is keyed in, see lib/bundle)
+ *   Traffic Final Count = Answered − Replaced              (auto-filled the same way)
  *   Total Bill          = Final Count × Rate               (the stored total_bill)
  *   Final Profit        = Client Billing − Traffic Source Cost
+ *
+ * Replaced is typed on both sides and ALWAYS comes off the Final Count — also on a line
+ * whose count was typed over (see {@link CountBasis}).
  *
  * Everything here is a pure function of the records the API already returns, so the
  * numbers on this page are the same ones the Complete Report and the Dashboard show.
@@ -19,25 +21,77 @@ import type { CallRecord } from '../types'
 
 // ── Formulas ──────────────────────────────────────────────────────────────────
 
-const int = (v: number | string) => Math.max(0, Math.trunc(Number(v) || 0))
+/** A whole count, never negative, out of whatever a cell holds — what the server stores. */
+export const wholeCount = (v: number | string) => Math.max(0, Math.trunc(Number(v) || 0))
+const int = wholeCount
+
+/**
+ * What a line's Final Count is counted from, before Replaced comes off it:
+ *
+ *   answered+missed  every call counts — the client side's own formula;
+ *   answered         missed calls are not billed — the traffic side's own formula, and a
+ *                    client whose missed calls don't count;
+ *   fixed            a count somebody keyed in that is neither of those.
+ *
+ * Whichever it is, Final Count = that − Replaced, never below 0. So typing a Replaced
+ * always moves the count and the bill, which a typed-over count used to ignore.
+ */
+export type CountBasis =
+  | { kind: 'answered+missed' }
+  | { kind: 'answered' }
+  | { kind: 'fixed'; count: number }
+
+/** The side's own formula: what a new line counts from until its Final Count is typed over. */
+export function defaultBasis(side: 'client' | 'traffic'): CountBasis {
+  return { kind: side === 'client' ? 'answered+missed' : 'answered' }
+}
+
+/** Final Count = the basis − Replaced, never below 0. */
+export function finalCountFrom(
+  basis: CountBasis, answered: number | string, missed: number | string, replaced: number | string,
+): number {
+  const before = basis.kind === 'fixed' ? basis.count
+    : basis.kind === 'answered' ? int(answered)
+    : int(answered) + int(missed)
+  return Math.max(0, before - int(replaced))
+}
 
 /** A client row's Final Count by formula: Answered + Missed − Replaced, never below 0. */
 export function clientFinalCount(answered: number | string, missed: number | string, replaced: number | string): number {
-  return Math.max(0, int(answered) + int(missed) - int(replaced))
+  return finalCountFrom({ kind: 'answered+missed' }, answered, missed, replaced)
 }
 
 /** A traffic row's Final Count by formula: Answered − Replaced, never below 0. */
 export function trafficFinalCount(answered: number | string, replaced: number | string): number {
-  return Math.max(0, int(answered) - int(replaced))
+  return finalCountFrom({ kind: 'answered' }, answered, 0, replaced)
 }
 
 /**
- * True when a stored client record's Final Count is exactly what the formula gives, so the
- * sheet keeps deriving it as Answered / Missed / Replaced are edited. A record whose count
- * was typed over (a client whose missed calls are not billed) stays manual.
+ * How a stored record's Final Count was arrived at, read back from its own figures, so the
+ * sheet goes on deriving it the same way as the row is edited. The side's own formula is
+ * tried first, then the other one (a client billed on answered calls only; a source billed
+ * on missed calls too). A count that is neither was keyed in: what it stood at before
+ * Replaced — Final Count + Replaced — is kept, and Replaced still comes off it.
  */
-export function clientCountFollowsFormula(r: Pick<CallRecord, 'answered' | 'missed' | 'replacement' | 'counted'>): boolean {
-  return Number(r.counted) === clientFinalCount(r.answered, r.missed, r.replacement)
+export function countBasis(
+  side: 'client' | 'traffic', r: Pick<CallRecord, 'answered' | 'missed' | 'replacement' | 'counted'>,
+): CountBasis {
+  const own = defaultBasis(side)
+  const other: CountBasis = { kind: own.kind === 'answered' ? 'answered+missed' : 'answered' }
+  const counted = int(r.counted)
+  for (const basis of [own, other]) {
+    if (counted === finalCountFrom(basis, r.answered, r.missed, r.replacement)) return basis
+  }
+  return { kind: 'fixed', count: counted + int(r.replacement) }
+}
+
+/**
+ * The basis a Final Count typed into the cell sets: the count as typed, with the Replaced
+ * that was on the row at that moment put back, so a Replaced entered afterwards comes off
+ * the typed count instead of being ignored.
+ */
+export function typedBasis(typedCount: number | string, replacedThen: number | string): CountBasis {
+  return { kind: 'fixed', count: int(typedCount) + int(replacedThen) }
 }
 
 /** Total Bill = Final Count × Rate. Money never rounds here; the formatter shows 2 decimals. */
@@ -120,7 +174,7 @@ export function clientRecordRow(r: CallRecord): BillingRow {
   }
 }
 
-/** A traffic record as one line; Replaced is the effective (auto-filled) value. */
+/** A traffic record as one line, exactly as stored. */
 export function trafficRecordRow(r: CallRecord): BillingRow {
   return {
     key: String(r.id),
@@ -129,7 +183,7 @@ export function trafficRecordRow(r: CallRecord): BillingRow {
     rate: Number(r.rate) || 0,
     answered: Number(r.answered) || 0,
     missed: Number(r.missed) || 0,
-    replaced: effectiveCampaignReplacement(r),
+    replaced: Number(r.replacement) || 0,
     finalCount: Number(r.counted) || 0,
     totalBill: Number(r.total_bill) || 0,
     records: 1,
@@ -197,6 +251,32 @@ export function totalsOf(rows: BillingRow[]): BillingTotals {
     { answered: 0, missed: 0, replaced: 0, finalCount: 0, totalBill: 0 },
   )
   return { ...t, avgRate: t.finalCount > 0 ? t.totalBill / t.finalCount : 0 }
+}
+
+/** The five figures a line adds to its table's TOTAL band. */
+export type Figures = Pick<BillingTotals, 'answered' | 'missed' | 'replaced' | 'finalCount' | 'totalBill'>
+
+/**
+ * The totals with what is typed but not saved yet added in: each entry is how far a row on
+ * screen stands from its saved record (a new row's whole figures). The TOTAL band, the
+ * three figures and the profit are shown from this, so the sheet adds up while a row is
+ * being typed, not only once it has saved.
+ */
+export function withUnsaved(totals: BillingTotals, unsaved: Figures[]): BillingTotals {
+  const t = unsaved.reduce<Figures>(
+    (a, d) => ({
+      answered: a.answered + d.answered,
+      missed: a.missed + d.missed,
+      replaced: a.replaced + d.replaced,
+      finalCount: a.finalCount + d.finalCount,
+      totalBill: a.totalBill + d.totalBill,
+    }),
+    totals,
+  )
+  return {
+    answered: t.answered, missed: t.missed, replaced: t.replaced, finalCount: t.finalCount, totalBill: t.totalBill,
+    avgRate: t.finalCount > 0 ? t.totalBill / t.finalCount : 0,
+  }
 }
 
 // ── Carry-forward: a new day starts from the last one ─────────────────────────

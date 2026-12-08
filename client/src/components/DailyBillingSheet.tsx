@@ -1,11 +1,11 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import { autoReplacement, replacementIsManual, standardizeCampaignCode } from '../lib/bundle'
+import { standardizeCampaignCode } from '../lib/bundle'
 import { saveBuyer } from '../lib/buyers'
 import {
-  clientCountFollowsFormula, clientFinalCount, rateLabel, recordHasCalls, rowHasCalls, sameLine, totalBill,
-  trafficFinalCount,
-  type BillingRow, type BillingTotals, type CarriedRow, type LineIdentity,
+  countBasis, defaultBasis, finalCountFrom, rateLabel, recordHasCalls, rowHasCalls, sameLine, totalBill,
+  typedBasis, wholeCount,
+  type BillingRow, type BillingTotals, type CarriedRow, type CountBasis, type Figures, type LineIdentity,
 } from '../lib/dailyBilling'
 import { money2, num } from '../lib/format'
 import { useServerDraft } from '../lib/useServerDraft'
@@ -35,6 +35,11 @@ import { Spinner, cx } from './ui'
  * dismissed for the day with its bin. A row's own actions (delete, save, a camp's source
  * rates) show when the row is pointed at or typed in. Over a date range the tables show
  * the roll-up read-only.
+ *
+ * The arithmetic of a row: Replaced is typed, and Final count = what the row counts from −
+ * Replaced, always (lib/dailyBilling CountBasis) — so a Replaced moves the count and the bill
+ * on every row, a typed-over count included. Each row also tells the page what it holds that
+ * is not saved yet, so the TOTAL band and the page's figures add up while it is being typed.
  */
 
 export type Side = 'client' | 'traffic'
@@ -57,6 +62,12 @@ export interface SheetProps {
   destinations: Destination[]
   campaigns: Campaign[]
   onChanged: () => void
+  /**
+   * What a row holds that is not saved yet (editable mode): for a saved record how far it
+   * stands from it, for a new line its whole figures; null once there is nothing unsaved.
+   * `totals` already has these added in — the page does that, as its figures need them too.
+   */
+  onUnsaved: (rowKey: string, figures: Figures | null) => void
 }
 
 export default function DailyBillingSheet(p: SheetProps) {
@@ -145,6 +156,7 @@ export default function DailyBillingSheet(p: SheetProps) {
                   idle={isIdle(r)}
                   campaign={client ? undefined : (p.campaigns.find((c) => c.id === r.campaign_id) ?? fallbackCampaign(r))}
                   onChanged={p.onChanged}
+                  onUnsaved={(f) => p.onUnsaved(`record-${r.id}`, f)}
                 />
               ))
               : shownRows.map((r) => <PrintedRow key={r.key} side={p.side} row={r} />)}
@@ -163,6 +175,7 @@ export default function DailyBillingSheet(p: SheetProps) {
                 onTyped={(identity) => onTyped(`carried-${c.key}`, identity)}
                 onDismiss={() => { dismiss(c.key); forgetTyped(`carried-${c.key}`) }}
                 onSaved={() => { forgetTyped(`carried-${c.key}`); p.onChanged() }}
+                onUnsaved={(f) => p.onUnsaved(`carried-${c.key}`, f)}
               />
             ))}
             {p.editable && draftKeys.map((key) => (
@@ -175,6 +188,7 @@ export default function DailyBillingSheet(p: SheetProps) {
                 onActivate={() => requestNewRow(key)}
                 onTyped={(identity) => onTyped(`draft-${key}`, identity)}
                 onSaved={(created) => { recorded(created); forgetTyped(`draft-${key}`); dropDraft(key); p.onChanged() }}
+                onUnsaved={(f) => p.onUnsaved(`draft-${key}`, f)}
               />
             ))}
             {!p.editable && shownRows.length === 0 && (
@@ -270,6 +284,35 @@ function RateField({ value, onChange }: { value: string; onChange: (v: string) =
   )
 }
 
+/** What the Final Count cell says about itself when pointed at: how this row's count is made. */
+function finalCountTitle(side: Side, basis: CountBasis): string {
+  const typeOver = side === 'client'
+    ? 'type over it for a client whose missed calls are not billed'
+    : 'type over it for a source billed on a different count'
+  if (basis.kind === 'fixed') return `Typed count (${num(basis.count)} before Replaced) − Replaced`
+  if (basis.kind === defaultBasis(side).kind) {
+    return `${side === 'client' ? 'Answered + Missed − Replaced' : 'Answered − Replaced'} — ${typeOver}`
+  }
+  return basis.kind === 'answered'
+    ? 'Answered − Replaced — missed calls are not billed on this line'
+    : 'Answered + Missed − Replaced — missed calls are billed on this line'
+}
+
+/**
+ * Tell the page how far this row stands from what is saved, and take it back when the row
+ * goes. A layout effect, so the TOTAL band never paints a frame out of step with the rows.
+ */
+function useUnsaved(report: (figures: Figures | null) => void, figures: Figures | null) {
+  const latest = useRef(report)
+  useLayoutEffect(() => { latest.current = report })
+  const on = figures !== null
+  const { answered = 0, missed = 0, replaced = 0, finalCount = 0, totalBill: bill = 0 } = figures ?? {}
+  useLayoutEffect(() => {
+    latest.current(on ? { answered, missed, replaced, finalCount, totalBill: bill } : null)
+  }, [on, answered, missed, replaced, finalCount, bill])
+  useLayoutEffect(() => () => latest.current(null), [])
+}
+
 // ── Printed (read-only) row — a date range's roll-up ─────────────────────────
 
 function PrintedRow({ side, row }: { side: Side; row: BillingRow }) {
@@ -292,17 +335,18 @@ function PrintedRow({ side, row }: { side: Side; row: BillingRow }) {
 
 // ── Existing record row (edited in place) ────────────────────────────────────
 
-function ExistingRow({ side, record, idle, campaign, onChanged }: {
+function ExistingRow({ side, record, idle, campaign, onChanged, onUnsaved }: {
   side: Side; record: CallRecord
   /** A record with no calls, shown because hidden rows were asked for: it reads muted. */
   idle?: boolean
   campaign?: Campaign; onChanged: () => void
+  /** How far the row stands from its saved record while it is being typed; null once it matches. */
+  onUnsaved: (delta: Figures | null) => void
 }) {
   const client = side === 'client'
   const [answered, setAnswered] = useServerDraft(String(record.answered))
   const [missed, setMissed] = useServerDraft(String(record.missed))
   const [replacement, setReplacement] = useServerDraft(String(record.replacement))
-  const [counted, setCounted] = useServerDraft(String(record.counted))
   const [rate, setRate] = useServerDraft(String(record.rate))
   const [source, setSource] = useServerDraft(record.source ?? '')
   const [code, setCode] = useServerDraft(campaign?.code ?? record.campaign_code ?? '')
@@ -310,33 +354,46 @@ function ExistingRow({ side, record, idle, campaign, onChanged }: {
   const [busy, setBusy] = useState(false)
   const rowRef = useRef<HTMLTableRowElement>(null)
   const saving = useRef(false)
-  // Once Final Count is typed into, it is this person's number for the rest of the session.
-  const [countedTouched, setCountedTouched] = useState(false)
+  // A Final Count typed into the cell, with the Replaced that was on the row at that moment.
+  // It stands for as long as the record it was typed against does: once the row has saved,
+  // the record itself says how its count is arrived at.
+  const recordKey = `${record.answered}|${record.missed}|${record.replacement}|${record.counted}`
+  const [typedCount, setTypedCount] = useState<{ raw: string; replaced: number; against: string } | null>(null)
+  const typed = typedCount && typedCount.against === recordKey ? typedCount : null
 
-  // Client: Final Count follows Answered + Missed − Replaced while the stored count was
-  // never typed over; a client whose missed calls aren't billed keeps its typed count.
-  // Traffic: Final Count is keyed in and Replaced derives from it (Answered − Final
-  // Count), except for the excluded sources (PDSO), where Replaced is typed too.
-  const manualRep = client || replacementIsManual(source)
-  const manualCounted = !client || countedTouched || !clientCountFollowsFormula(record)
-  const effRep = manualRep ? (Number(replacement) || 0) : autoReplacement(answered, counted)
-  const effCounted = manualCounted ? (Number(counted) || 0) : clientFinalCount(answered, missed, replacement)
+  // Final Count = what the row counts from − Replaced (lib/dailyBilling CountBasis). What it
+  // counts from is read back from the saved record — Answered + Missed, Answered alone (a
+  // client whose missed calls aren't billed), or a count somebody keyed in — until the cell
+  // is typed into, which sets it afresh. Either way a Replaced typed here comes off it.
+  const effRep = wholeCount(replacement)
+  const basis = typed && typed.raw.trim() !== '' ? typedBasis(typed.raw, typed.replaced) : countBasis(side, record)
+  const effCounted = finalCountFrom(basis, answered, missed, effRep)
+  // The cell shows what was typed, as typed, until a later Replaced has moved the count.
+  const countedText = typed && (typed.raw.trim() === '' || typed.replaced === effRep) ? typed.raw : String(effCounted)
   const total = totalBill(effCounted, rate)
 
   const dirty =
-    Number(answered) !== record.answered ||
-    Number(missed) !== record.missed ||
-    (manualRep && (Number(replacement) || 0) !== record.replacement) ||
+    wholeCount(answered) !== record.answered ||
+    wholeCount(missed) !== record.missed ||
+    effRep !== record.replacement ||
     effCounted !== record.counted ||
     (Number(rate) || 0) !== record.rate ||
     (!client && (source ?? '') !== (record.source ?? ''))
+
+  useUnsaved(onUnsaved, dirty ? {
+    answered: wholeCount(answered) - record.answered,
+    missed: wholeCount(missed) - record.missed,
+    replaced: effRep - record.replacement,
+    finalCount: effCounted - record.counted,
+    totalBill: total - record.total_bill,
+  } : null)
 
   const save = async () => {
     if (saving.current || !dirty) return
     saving.current = true; setBusy(true)
     try {
       const payload: Record<string, unknown> = {
-        answered: Number(answered) || 0, missed: Number(missed) || 0,
+        answered: wholeCount(answered), missed: wholeCount(missed),
         replacement: effRep, counted: effCounted, rate: Number(rate) || 0,
       }
       if (!client) payload.source = source
@@ -408,17 +465,13 @@ function ExistingRow({ side, record, idle, campaign, onChanged }: {
       <td className="bill-left"><RateField value={rate} onChange={setRate} /></td>
       <td><Field type="number" label="Answered" value={answered} onChange={setAnswered} /></td>
       <td><Field type="number" label="Missed" value={missed} onChange={setMissed} /></td>
-      <td title={manualRep ? undefined : 'Auto-filled: Answered − Final count'}>
-        {manualRep
-          ? <Field type="number" label="Replaced" value={replacement} onChange={setReplacement} />
-          : num(effRep)}
-      </td>
+      <td><Field type="number" label="Replaced" value={replacement} onChange={setReplacement} /></td>
       <td>
         <Field
-          type="number" bold label="Final count"
-          value={manualCounted ? counted : String(effCounted)}
-          onChange={(v) => { setCountedTouched(true); setCounted(v) }}
-          title={client ? 'Answered + Missed − Replaced — type over it for a client whose missed calls are not billed' : 'Answered − Replaced'}
+          type="number" bold label="Final count" placeholder="auto"
+          value={countedText}
+          onChange={(v) => setTypedCount({ raw: v, replaced: effRep, against: recordKey })}
+          title={finalCountTitle(side, basis)}
         />
       </td>
       <td className="bill-money">{money2(total)}</td>
@@ -436,7 +489,7 @@ function ExistingRow({ side, record, idle, campaign, onChanged }: {
 
 // ── New (draft) row ───────────────────────────────────────────────────────────
 
-function DraftRow({ side, date, entities, destinations, initial, concealed, onActivate, onTyped, onDismiss, onSaved }: {
+function DraftRow({ side, date, entities, destinations, initial, concealed, onActivate, onTyped, onDismiss, onSaved, onUnsaved }: {
   side: Side; date: string; entities: Entity[]; destinations: Destination[]
   /** A line carried from the last day: code, source and rate come filled, the counts blank. */
   initial?: CarriedRow
@@ -449,6 +502,8 @@ function DraftRow({ side, date, entities, destinations, initial, concealed, onAc
   onDismiss?: () => void
   /** Called with the record the server made of the row. */
   onSaved: (created: CallRecord | undefined) => void
+  /** The row's figures once it is a line that will be recorded; null until then. */
+  onUnsaved: (figures: Figures | null) => void
 }) {
   const client = side === 'client'
   const carried = initial !== undefined
@@ -457,24 +512,22 @@ function DraftRow({ side, date, entities, destinations, initial, concealed, onAc
   const [answered, setAnswered] = useState('')
   const [missed, setMissed] = useState('')
   const [replacement, setReplacement] = useState('')
-  const [counted, setCounted] = useState('')
   const [rate, setRate] = useState(initial ? String(initial.rate) : '')
   const [busy, setBusy] = useState(false)
   const rowRef = useRef<HTMLTableRowElement>(null)
   const saving = useRef(false)
   const recorded = useRef(false)
-  // Final Count and Rate auto-fill until typed into; after that the typed value stands.
-  const [countedTouched, setCountedTouched] = useState(false)
+  // A Final Count typed into the cell, with the Replaced that was on the row at that moment.
+  const [typed, setTyped] = useState<{ raw: string; replaced: number } | null>(null)
   // A carried rate stands until typed over — it is not re-looked-up when the code is edited.
   const rateTouched = useRef(carried)
 
+  // Final Count = what the row counts from − Replaced: the side's own formula until the cell
+  // is typed into, then the typed count — and a Replaced entered after that still comes off.
   const typedCode = code.trim()
-  const manualRep = client || replacementIsManual(source)
-  const formulaCounted = client
-    ? clientFinalCount(answered, missed, replacement)
-    : trafficFinalCount(answered, manualRep ? replacement : 0)
-  const effCounted = countedTouched ? (Number(counted) || 0) : formulaCounted
-  const effRep = manualRep ? (Number(replacement) || 0) : autoReplacement(answered, effCounted)
+  const effRep = wholeCount(replacement)
+  const basis = typed && typed.raw.trim() !== '' ? typedBasis(typed.raw, typed.replaced) : defaultBasis(side)
+  const effCounted = finalCountFrom(basis, answered, missed, effRep)
   const total = totalBill(effCounted, rate)
 
   const onCodeType = (v: string) => {
@@ -502,6 +555,10 @@ function DraftRow({ side, date, entities, destinations, initial, concealed, onAc
   // blank is not a record.
   const complete = typedCode !== '' && (client || carried ? effCounted > 0 : true)
 
+  useUnsaved(onUnsaved, complete ? {
+    answered: wholeCount(answered), missed: wholeCount(missed), replaced: effRep, finalCount: effCounted, totalBill: total,
+  } : null)
+
   const save = async () => {
     // Once recorded, this row is finished: it stays on screen only until the sheet re-reads
     // (a carried line waits for the reload to clear it), and Enter has by then moved the
@@ -512,13 +569,24 @@ function DraftRow({ side, date, entities, destinations, initial, concealed, onAc
       const payload: Record<string, unknown> = {
         record_type: client ? 'buyer' : 'campaign',
         record_date: date,
-        answered: Number(answered) || 0, missed: Number(missed) || 0,
+        answered: wholeCount(answered), missed: wholeCount(missed),
         replacement: effRep, counted: effCounted, rate: Number(rate) || 0,
       }
       payload[client ? 'buyer_code' : 'campaign_code'] = client ? typedCode : standardizeCampaignCode(typedCode)
       if (!client && source.trim()) payload.source = source.trim()
-      const created = await api.createRecord(payload)
+      let created = await api.createRecord(payload)
       recorded.current = true
+      // The server makes a client's record at that client's own rate, whatever the row says.
+      // The row has been showing its bill at the rate on it — typed, or carried from the last
+      // day — so that rate is then put on the record: what was on screen is what is billed.
+      const rowRate = Number(rate) || 0
+      if (client && created && rowRate > 0 && Number(created.rate) !== rowRate) {
+        try {
+          created = await api.updateRecord(created.id, { rate: rowRate })
+        } catch (e) {
+          alert(`The row was recorded at the client's own rate ($${created.rate}); the rate on the row could not be set: ${(e as Error).message}`)
+        }
+      }
       onSaved(created)
       return true
     } catch (e) { alert((e as Error).message) } finally { saving.current = false; setBusy(false) }
@@ -540,8 +608,12 @@ function DraftRow({ side, date, entities, destinations, initial, concealed, onAc
   // count it is a row to add, like any other.
   const dismissable = carried && !complete && onDismiss !== undefined
 
-  // Counts not typed yet read as a grey 0, the same as the blank row's placeholders.
+  // With no count typed yet the Final Count cell stays on its "auto" placeholder. A typed
+  // count shows as typed until a later Replaced has moved it.
   const untouched = answered === '' && missed === ''
+  const countedText = typed
+    ? (typed.raw.trim() === '' || typed.replaced === effRep ? typed.raw : String(effCounted))
+    : (untouched ? '' : String(effCounted))
 
   // Enter lands on the empty row, never on a carried line: a carried line is last day's
   // entry waiting for today's count, not somewhere to start a new one.
@@ -559,16 +631,13 @@ function DraftRow({ side, date, entities, destinations, initial, concealed, onAc
       {/* The code is there but the row still has no count to bill: Answered is what it needs. */}
       <td {...missingWhen(typedCode !== '' && !complete)}><Field type="number" label="Answered" placeholder="0" value={answered} onChange={setAnswered} /></td>
       <td><Field type="number" label="Missed" placeholder="0" value={missed} onChange={setMissed} /></td>
-      <td title={manualRep ? undefined : 'Auto-filled: Answered − Final count'}>
-        {manualRep
-          ? <Field type="number" label="Replaced" placeholder="0" value={replacement} onChange={setReplacement} />
-          : <span className={untouched ? 'text-[#a8afbc]' : undefined}>{num(effRep)}</span>}
-      </td>
+      <td><Field type="number" label="Replaced" placeholder="0" value={replacement} onChange={setReplacement} /></td>
       <td>
         <Field
           type="number" bold label="Final count" placeholder="auto"
-          value={countedTouched ? counted : (untouched ? '' : String(effCounted))}
-          onChange={(v) => { setCountedTouched(true); setCounted(v) }}
+          value={countedText}
+          onChange={(v) => setTyped({ raw: v, replaced: effRep })}
+          title={finalCountTitle(side, basis)}
         />
       </td>
       <td className="bill-money">{money2(total)}</td>

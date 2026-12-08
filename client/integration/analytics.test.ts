@@ -22,7 +22,7 @@ async function seed() {
   await rec({ record_type: 'buyer', record_date: '2026-06-01', buyer_id: b1.id, answered: 7, missed: 1, counted: 5 })
   await rec({ record_type: 'buyer', record_date: '2026-06-02', buyer_id: b1.id, answered: 3, missed: 1, counted: 3 })
   await rec({ record_type: 'buyer', record_date: '2026-06-03', buyer_id: b2.id, answered: 6, missed: 2, counted: 4 })
-  await rec({ record_type: 'campaign', record_date: '2026-06-01', campaign_code: 'C-01', source: 'Bing', answered: 8, missed: 0, counted: 6, rate: 5 })
+  await rec({ record_type: 'campaign', record_date: '2026-06-01', campaign_code: 'C-01', source: 'Bing', answered: 8, missed: 0, replacement: 2, counted: 6, rate: 5 })
   await rec({ record_type: 'campaign', record_date: '2026-06-02', campaign_code: 'C-02', source: 'Yahoo', answered: 5, missed: 1, counted: 5, rate: 4 })
   // the previous window (05-29 .. 05-31)
   await rec({ record_type: 'buyer', record_date: '2026-05-30', buyer_id: b1.id, answered: 4, missed: 4, counted: 4 })

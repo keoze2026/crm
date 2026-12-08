@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CallRecord } from '../types'
-import {
-  REPLACEMENT_AUTOFILL_EXCLUDED_SOURCES,
-  autoReplacement,
-  bundleCampaignRecords,
-  effectiveCampaignReplacement,
-  normalizeCode,
-  replacementIsManual,
-  standardizeCampaignCode,
-} from './bundle'
+import { bundleCampaignRecords, normalizeCode, standardizeCampaignCode } from './bundle'
 
 let nextId = 1
 const record = (over: Partial<CallRecord> = {}): CallRecord => ({
@@ -88,60 +80,6 @@ describe('standardizeCampaignCode', () => {
   })
 })
 
-describe('replacementIsManual', () => {
-  it('matches the excluded sources ignoring case and surrounding whitespace', () => {
-    expect(REPLACEMENT_AUTOFILL_EXCLUDED_SOURCES).toContain('PDSO')
-    expect(replacementIsManual('PDSO')).toBe(true)
-    expect(replacementIsManual(' pdso ')).toBe(true)
-  })
-
-  it('is false for other sources and for no source', () => {
-    expect(replacementIsManual('BING')).toBe(false)
-    expect(replacementIsManual('PDSO2')).toBe(false)
-    expect(replacementIsManual(null)).toBe(false)
-    expect(replacementIsManual(undefined)).toBe(false)
-    expect(replacementIsManual('')).toBe(false)
-  })
-})
-
-describe('autoReplacement', () => {
-  it('is answered minus counted', () => {
-    expect(autoReplacement(10, 7)).toBe(3)
-  })
-
-  it('clamps at zero', () => {
-    expect(autoReplacement(5, 9)).toBe(0)
-  })
-
-  it('accepts numeric strings as the API sends decimals', () => {
-    expect(autoReplacement('12', '4.5')).toBe(7.5)
-  })
-
-  it('treats non-numeric input as zero', () => {
-    expect(autoReplacement('abc', 3)).toBe(0)
-    expect(autoReplacement(4, 'x')).toBe(4)
-  })
-})
-
-describe('effectiveCampaignReplacement', () => {
-  it('auto-fills answered minus counted for ordinary sources, ignoring the stored value', () => {
-    expect(effectiveCampaignReplacement({ source: 'BING', answered: 10, counted: 6, replacement: 99 })).toBe(4)
-  })
-
-  it('uses the stored value for excluded sources', () => {
-    expect(effectiveCampaignReplacement({ source: 'pdso', answered: 10, counted: 6, replacement: 2 })).toBe(2)
-  })
-
-  it('reads a stored non-number as zero', () => {
-    const r = { source: 'PDSO', answered: 10, counted: 6, replacement: Number.NaN }
-    expect(effectiveCampaignReplacement(r)).toBe(0)
-  })
-
-  it('auto-fills when the source is missing', () => {
-    expect(effectiveCampaignReplacement({ source: null, answered: 3, counted: 1, replacement: 0 })).toBe(2)
-  })
-})
-
 describe('bundleCampaignRecords', () => {
   it('returns nothing for no records', () => {
     expect(bundleCampaignRecords([])).toEqual([])
@@ -149,9 +87,9 @@ describe('bundleCampaignRecords', () => {
 
   it('merges typo variants of the same campaign and source into one summed row', () => {
     const rows = bundleCampaignRecords([
-      record({ campaign_code: 'C-03', source: 'BING', answered: 10, missed: 1, counted: 8, total_bill: 80 }),
-      record({ campaign_code: 'c03', source: 'bing', answered: 5, missed: 2, counted: 4, total_bill: 40 }),
-      record({ campaign_code: 'C 03', source: 'Bing', answered: 1, missed: 0, counted: 0, total_bill: 0 }),
+      record({ campaign_code: 'C-03', source: 'BING', answered: 10, missed: 1, replacement: 2, counted: 8, total_bill: 80 }),
+      record({ campaign_code: 'c03', source: 'bing', answered: 5, missed: 2, replacement: 1, counted: 4, total_bill: 40 }),
+      record({ campaign_code: 'C 03', source: 'Bing', answered: 1, missed: 0, replacement: 1, counted: 0, total_bill: 0 }),
     ])
     expect(rows).toHaveLength(1)
     const [r] = rows
@@ -203,15 +141,17 @@ describe('bundleCampaignRecords', () => {
     expect(rows[0].source).toBe('—')
   })
 
-  it('keeps the stored replacement for excluded sources and auto-fills the rest', () => {
+  it('sums the stored replacement for every source, whatever answered and counted say', () => {
     const rows = bundleCampaignRecords([
       record({ campaign_code: 'C-01', source: 'PDSO', answered: 10, counted: 2, replacement: 3 }),
       record({ campaign_code: 'C-01', source: 'pdso', answered: 10, counted: 2, replacement: 1 }),
-      record({ campaign_code: 'C-02', source: 'BING', answered: 10, counted: 2, replacement: 50 }),
+      record({ campaign_code: 'C-02', source: 'BING', answered: 10, counted: 2, replacement: 5 }),
+      record({ campaign_code: 'C-03', source: 'BING', answered: 10, counted: 2, replacement: Number.NaN }),
     ])
     const byCamp = new Map(rows.map((r) => [r.camp, r]))
     expect(byCamp.get('C-01')?.replacement).toBe(4)
-    expect(byCamp.get('C-02')?.replacement).toBe(8)
+    expect(byCamp.get('C-02')?.replacement).toBe(5)
+    expect(byCamp.get('C-03')?.replacement).toBe(0)
   })
 
   it('sums numeric strings as numbers', () => {
