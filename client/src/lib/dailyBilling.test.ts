@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { CallRecord } from '../types'
 import {
   aggregateClientRows, aggregateTrafficRows, campCount, campsInCode, carryForward, sameLine,
-  clientCount, clientFinalCount, clientRows, countBasis, defaultBasis, finalCountFrom, finalProfit, marginPct,
+  balanceCounts, callsOf, clientCount, clientFinalCount, clientRows, finalProfit, marginPct,
   billingSummary, rateLabel, recordHasCalls, rowHasCalls, sortByPrice, sourceCount, totalBill, totalsOf,
-  trafficFinalCount, trafficRows, typedBasis, wholeCount, withUnsaved,
+  trafficFinalCount, trafficRows, typeCount, wholeCount, withUnsaved,
+  type CountCells, type CountLead,
 } from './dailyBilling'
 
 let nextId = 1
@@ -59,68 +60,76 @@ describe('formulas', () => {
   })
 })
 
-describe('what a Final Count is counted from', () => {
-  const stored = (answered: number, missed: number, replacement: number, counted: number) => ({ answered, missed, replacement, counted })
+describe('Final Count and Replaced fill each other', () => {
+  const blank: CountCells = { answered: '', missed: '', replaced: '', final: '' }
+  /** Types each [cell, value] in turn into a row, as the sheet does, and gives back its cells. */
+  const typeAll = (side: 'client' | 'traffic', steps: [keyof CountCells, string][], start = blank, lead: CountLead = 'replaced') =>
+    steps.reduce((row, [field, value]) => typeCount(side, row.cells, row.lead, field, value), { cells: start, lead })
 
-  it('starts a new line on its side’s own formula', () => {
-    expect(defaultBasis('client')).toEqual({ kind: 'answered+missed' })
-    expect(defaultBasis('traffic')).toEqual({ kind: 'answered' })
+  it('counts a client line on Answered + Missed and a traffic line on Answered', () => {
+    expect(callsOf('client', 100, 8)).toBe(108)
+    expect(callsOf('traffic', 100, 8)).toBe(100)
+    expect(callsOf('client', '', '3')).toBe(3)
   })
 
-  it('reads a client record back: every call billed, answered only, or a keyed count', () => {
-    // RTG 06: 34 + 8 = 42. RTG 15: 100 answered + 8 missed billed as 100.
-    expect(countBasis('client', stored(34, 8, 0, 42))).toEqual({ kind: 'answered+missed' })
-    expect(countBasis('client', stored(100, 8, 0, 100))).toEqual({ kind: 'answered' })
-    expect(countBasis('client', stored(100, 8, 5, 95))).toEqual({ kind: 'answered' })
-    expect(countBasis('client', stored(100, 8, 2, 88))).toEqual({ kind: 'fixed', count: 90 })
-    // No missed calls: both readings agree, and the side's own formula is the one kept.
-    expect(countBasis('client', stored(5, 0, 0, 5))).toEqual({ kind: 'answered+missed' })
-    // Replaced past everything there was: still the formula, held at zero.
-    expect(countBasis('client', stored(5, 0, 9, 0))).toEqual({ kind: 'answered+missed' })
+  it('fills in Replaced when the Final Count is typed', () => {
+    // RTG 15: 100 answered + 8 missed, billed as 100 — so 8 were replaced.
+    const { cells, lead } = typeAll('client', [['answered', '100'], ['missed', '8'], ['final', '100']])
+    expect(cells).toEqual({ answered: '100', missed: '8', replaced: '8', final: '100' })
+    expect(lead).toBe('final')
+    // Traffic: L-10 answered 128, missed 6 (not billed), Final 120 → 8 replaced.
+    expect(typeAll('traffic', [['answered', '128'], ['missed', '6'], ['final', '120']]).cells.replaced).toBe('8')
   })
 
-  it('reads a traffic record back the same way, its own formula first', () => {
-    expect(countBasis('traffic', stored(16, 3, 3, 13))).toEqual({ kind: 'answered' })
-    expect(countBasis('traffic', stored(294, 0, 0, 294))).toEqual({ kind: 'answered' })
-    expect(countBasis('traffic', stored(797, 60, 0, 857))).toEqual({ kind: 'answered+missed' })
-    expect(countBasis('traffic', stored(16, 3, 0, 10))).toEqual({ kind: 'fixed', count: 10 })
-    expect(countBasis('traffic', stored(16, 0, 4, 10))).toEqual({ kind: 'fixed', count: 14 })
+  it('fills in the Final Count when Replaced is typed', () => {
+    expect(typeAll('client', [['answered', '24'], ['missed', '6'], ['replaced', '2']]).cells.final).toBe('28')
+    expect(typeAll('traffic', [['answered', '16'], ['missed', '3'], ['replaced', '3']]).cells.final).toBe('13')
   })
 
-  it('gives back the stored count for every record, whatever it was counted from', () => {
-    for (const side of ['client', 'traffic'] as const) {
-      for (const r of [stored(34, 8, 0, 42), stored(100, 8, 0, 100), stored(100, 8, 2, 88), stored(5, 0, 9, 0), stored(0, 0, 0, 0), stored(16, 3, 0, 40), stored(7, 2, 30, 1)]) {
-        expect(finalCountFrom(countBasis(side, r), r.answered, r.missed, r.replacement)).toBe(r.counted)
-      }
-    }
+  it('keeps Final + Replaced = the calls whichever of the two is typed, either way round', () => {
+    const row = typeAll('client', [['answered', '50'], ['missed', '4'], ['final', '51'], ['replaced', '10'], ['final', '40']])
+    expect(row.cells).toEqual({ answered: '50', missed: '4', replaced: '14', final: '40' })
   })
 
-  it('takes Replaced off the count on every basis — a typed-over count included', () => {
-    // A49: 153 answered + 2 missed billed as 153. Three replaced leaves 150, not 153.
-    const a49 = countBasis('client', stored(153, 2, 0, 153))
-    expect(finalCountFrom(a49, 153, 2, 3)).toBe(150)
-    // Its Answered still moves it; its Missed, which is not billed, does not.
-    expect(finalCountFrom(a49, 160, 9, 3)).toBe(157)
-
-    const formula = countBasis('client', stored(24, 6, 0, 30))
-    expect(finalCountFrom(formula, 24, 6, 2)).toBe(28)
-    expect(finalCountFrom(formula, 24, 7, 2)).toBe(29)
-
-    // A keyed count that is neither formula: Replaced comes off what it stood at.
-    const keyed = countBasis('client', stored(100, 8, 2, 88))
-    expect(finalCountFrom(keyed, 100, 8, 2)).toBe(88)
-    expect(finalCountFrom(keyed, 100, 8, 5)).toBe(85)
-    expect(finalCountFrom(keyed, 100, 8, 0)).toBe(90)
-    expect(finalCountFrom(keyed, 100, 8, 500)).toBe(0)
+  it('moves the one not typed last when Answered or Missed changes', () => {
+    // Final typed last: it stands, and Replaced takes up the change.
+    const finalLed = typeAll('client', [['answered', '100'], ['final', '95'], ['missed', '8']])
+    expect(finalLed.cells).toMatchObject({ final: '95', replaced: '13' })
+    // Replaced typed last (and every row before anything is typed): the Final Count moves.
+    const replacedLed = typeAll('client', [['answered', '100'], ['replaced', '5'], ['missed', '8']])
+    expect(replacedLed.cells).toMatchObject({ replaced: '5', final: '103' })
   })
 
-  it('lets a count typed into the cell stand, and a later Replaced come off it', () => {
-    // Typed 100 with nothing replaced; then 4 replaced.
-    expect(finalCountFrom(typedBasis('100', 0), 120, 5, 0)).toBe(100)
-    expect(finalCountFrom(typedBasis('100', 0), 120, 5, 4)).toBe(96)
-    // Typed 95 while 5 were already replaced: 95 as typed, and one more replaced makes 94.
-    expect(finalCountFrom(typedBasis('95', 5), 120, 5, 5)).toBe(95)
-    expect(finalCountFrom(typedBasis('95', 5), 120, 5, 6)).toBe(94)
+  it('fills the Final Count from the calls on a new line before either is typed', () => {
+    expect(typeAll('client', [['answered', '292'], ['missed', '9']]).cells).toMatchObject({ replaced: '', final: '301' })
+    expect(typeAll('traffic', [['answered', '339'], ['missed', '15']]).cells).toMatchObject({ replaced: '', final: '339' })
+  })
+
+  it('lets a Final Count typed before the calls stand, and fills Replaced once they come', () => {
+    const early = typeAll('client', [['final', '8']])
+    expect(early.cells).toMatchObject({ final: '8', replaced: '' })
+    expect(typeAll('client', [['answered', '10']], early.cells, early.lead).cells).toMatchObject({ final: '8', replaced: '2' })
+  })
+
+  it('never goes below zero, and reads a cleared Final Count as 0', () => {
+    expect(typeAll('client', [['answered', '10'], ['final', '12']]).cells).toMatchObject({ final: '12', replaced: '0' })
+    expect(typeAll('client', [['answered', '10'], ['replaced', '15']]).cells).toMatchObject({ replaced: '15', final: '0' })
+    expect(typeAll('client', [['answered', '10'], ['final', '7'], ['final', '']]).cells).toMatchObject({ final: '', replaced: '10' })
+  })
+
+  it('puts right a row saved with Replaced ignored once its Replaced is typed again', () => {
+    // Saved before 8 Dec: 12 + 12 calls, 12 replaced, yet Final 24.
+    const saved: CountCells = { answered: '12', missed: '12', replaced: '12', final: '24' }
+    expect(typeAll('client', [['replaced', '12']], saved).cells.final).toBe('12')
+    // Or its Final Count: Replaced follows.
+    expect(typeAll('client', [['final', '20']], saved).cells.replaced).toBe('4')
+  })
+
+  it('balances from whichever cell leads', () => {
+    const row: CountCells = { answered: '40', missed: '2', replaced: '5', final: '30' }
+    expect(balanceCounts('client', row, 'replaced')).toEqual({ replaced: '5', final: '37' })
+    expect(balanceCounts('client', row, 'final')).toEqual({ final: '30', replaced: '12' })
+    expect(balanceCounts('traffic', row, 'final')).toEqual({ final: '30', replaced: '10' })
   })
 })
 

@@ -6,14 +6,13 @@ import type { CallRecord } from '../types'
  * (campaign, cost) side of one day — or one date range — on a single sheet, with the
  * client's own formulas:
  *
- *   Client  Final Count = Answered + Missed − Replaced   (auto-filled; typed over for a
- *                                                          client whose missed calls don't count)
- *   Traffic Final Count = Answered − Replaced              (auto-filled the same way)
+ *   Client  Final Count + Replaced = Answered + Missed
+ *   Traffic Final Count + Replaced = Answered            (missed calls are not billed)
  *   Total Bill          = Final Count × Rate               (the stored total_bill)
  *   Final Profit        = Client Billing − Traffic Source Cost
  *
- * Replaced is typed on both sides and ALWAYS comes off the Final Count — also on a line
- * whose count was typed over (see {@link CountBasis}).
+ * Final Count and Replaced fill each other: type a Final Count and Replaced is filled in,
+ * type a Replaced and the Final Count is (see {@link balanceCounts}).
  *
  * Everything here is a pure function of the records the API already returns, so the
  * numbers on this page are the same ones the Complete Report and the Dashboard show.
@@ -26,72 +25,57 @@ export const wholeCount = (v: number | string) => Math.max(0, Math.trunc(Number(
 const int = wholeCount
 
 /**
- * What a line's Final Count is counted from, before Replaced comes off it:
- *
- *   answered+missed  every call counts — the client side's own formula;
- *   answered         missed calls are not billed — the traffic side's own formula, and a
- *                    client whose missed calls don't count;
- *   fixed            a count somebody keyed in that is neither of those.
- *
- * Whichever it is, Final Count = that − Replaced, never below 0. So typing a Replaced
- * always moves the count and the bill, which a typed-over count used to ignore.
+ * The calls a line's Final Count and Replaced split between them: Answered + Missed on the
+ * client side, Answered alone on the traffic side (the boss's sheet bills a source on its
+ * answered calls; its missed calls are shown, never counted).
  */
-export type CountBasis =
-  | { kind: 'answered+missed' }
-  | { kind: 'answered' }
-  | { kind: 'fixed'; count: number }
-
-/** The side's own formula: what a new line counts from until its Final Count is typed over. */
-export function defaultBasis(side: 'client' | 'traffic'): CountBasis {
-  return { kind: side === 'client' ? 'answered+missed' : 'answered' }
-}
-
-/** Final Count = the basis − Replaced, never below 0. */
-export function finalCountFrom(
-  basis: CountBasis, answered: number | string, missed: number | string, replaced: number | string,
-): number {
-  const before = basis.kind === 'fixed' ? basis.count
-    : basis.kind === 'answered' ? int(answered)
-    : int(answered) + int(missed)
-  return Math.max(0, before - int(replaced))
+export function callsOf(side: 'client' | 'traffic', answered: number | string, missed: number | string): number {
+  return side === 'client' ? int(answered) + int(missed) : int(answered)
 }
 
 /** A client row's Final Count by formula: Answered + Missed − Replaced, never below 0. */
 export function clientFinalCount(answered: number | string, missed: number | string, replaced: number | string): number {
-  return finalCountFrom({ kind: 'answered+missed' }, answered, missed, replaced)
+  return Math.max(0, callsOf('client', answered, missed) - int(replaced))
 }
 
 /** A traffic row's Final Count by formula: Answered − Replaced, never below 0. */
 export function trafficFinalCount(answered: number | string, replaced: number | string): number {
-  return finalCountFrom({ kind: 'answered' }, answered, 0, replaced)
+  return Math.max(0, callsOf('traffic', answered, 0) - int(replaced))
 }
 
+/** The four count cells of a row, as typed. */
+export interface CountCells { answered: string; missed: string; replaced: string; final: string }
+
 /**
- * How a stored record's Final Count was arrived at, read back from its own figures, so the
- * sheet goes on deriving it the same way as the row is edited. The side's own formula is
- * tried first, then the other one (a client billed on answered calls only; a source billed
- * on missed calls too). A count that is neither was keyed in: what it stood at before
- * Replaced — Final Count + Replaced — is kept, and Replaced still comes off it.
+ * Which of Final Count and Replaced stands as typed while the other is filled in: the one
+ * typed last on the row. A row nobody has typed a count into yet leads with Replaced, so
+ * Final Count = Answered + Missed − Replaced, the formula the footnote prints.
  */
-export function countBasis(
-  side: 'client' | 'traffic', r: Pick<CallRecord, 'answered' | 'missed' | 'replacement' | 'counted'>,
-): CountBasis {
-  const own = defaultBasis(side)
-  const other: CountBasis = { kind: own.kind === 'answered' ? 'answered+missed' : 'answered' }
-  const counted = int(r.counted)
-  for (const basis of [own, other]) {
-    if (counted === finalCountFrom(basis, r.answered, r.missed, r.replacement)) return basis
+export type CountLead = 'final' | 'replaced'
+
+/**
+ * Final Count + Replaced = the calls ({@link callsOf}), so whichever of the two leads, the
+ * other is the calls less it, never below 0: type a Final Count and Replaced is filled in,
+ * type a Replaced and the Final Count is, and a change to Answered or Missed moves the one
+ * that does not lead. Both stay as they are typed — blank included — until a call is typed.
+ * Returns the Final Count and Replaced cells to show.
+ */
+export function balanceCounts(side: 'client' | 'traffic', c: CountCells, lead: CountLead): Pick<CountCells, 'replaced' | 'final'> {
+  const noCalls = c.answered.trim() === '' && c.missed.trim() === ''
+  const calls = callsOf(side, c.answered, c.missed)
+  if (lead === 'final') {
+    return { final: c.final, replaced: noCalls ? '' : String(Math.max(0, calls - int(c.final))) }
   }
-  return { kind: 'fixed', count: counted + int(r.replacement) }
+  return { replaced: c.replaced, final: noCalls ? '' : String(Math.max(0, calls - int(c.replaced))) }
 }
 
-/**
- * The basis a Final Count typed into the cell sets: the count as typed, with the Replaced
- * that was on the row at that moment put back, so a Replaced entered afterwards comes off
- * the typed count instead of being ignored.
- */
-export function typedBasis(typedCount: number | string, replacedThen: number | string): CountBasis {
-  return { kind: 'fixed', count: int(typedCount) + int(replacedThen) }
+/** The cells after one of them is typed into: that cell as typed, Final / Replaced balanced. */
+export function typeCount(
+  side: 'client' | 'traffic', cells: CountCells, lead: CountLead, field: keyof CountCells, value: string,
+): { cells: CountCells; lead: CountLead } {
+  const next = { ...cells, [field]: value }
+  const nextLead: CountLead = field === 'final' ? 'final' : field === 'replaced' ? 'replaced' : lead
+  return { cells: { ...next, ...balanceCounts(side, next, nextLead) }, lead: nextLead }
 }
 
 /** Total Bill = Final Count × Rate. Money never rounds here; the formatter shows 2 decimals. */

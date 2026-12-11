@@ -298,9 +298,9 @@ export default function DailyBillingPage() {
 
               {/* The formulas, and the printed copy */}
               <p className="text-xs leading-[1.7] text-slate-400">
-                <Term>Final count:</Term> Client = Answered + Missed − Replaced (auto-filled; type over it for a client whose missed calls are not billed).
-                {showCost && <> Traffic = Answered − Replaced (auto-filled; type over it for a source billed on a different count).</>}
-                {' '}Replaced always comes off the Final count, a typed-over one included.
+                <Term>Final count:</Term> Client = Answered + Missed − Replaced.
+                {showCost && <> Traffic = Answered − Replaced.</>}
+                {' '}Type the Final count and Replaced fills in; type Replaced and the Final count fills in.
                 {' '}<Term>Total bill</Term> = Final count × Rate.
                 {showCost && <> <Term>Final profit</Term> = Client billing − Traffic source cost.</>}
                 {' '}· {dateLabel} ·{' '}
