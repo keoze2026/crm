@@ -15,20 +15,21 @@
 //
 // Palette: near-black page, one dark sheet, one blue accent, green only for profit and good
 // news, red only for something bad. Figures are monospace.
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { DateRangeControl, type Range } from '../components/DateRange'
 import { cx } from '../components/ui'
 import { useAuth } from '../auth/AuthContext'
-import { isLateLogin, labelOf } from '../lib/attendanceReports'
+import { buildDayViews } from '../lib/attendanceDay'
 import { bucketLabel, shareLabel, shareOf, unitEconomics, whatChanged } from '../lib/dashboard'
 import { formatRangeLong, money, num, previousPeriod, rangeDays, todayRange } from '../lib/format'
 import { addMonths, monthBounds, monthWeeks, pnlDays, pnlLabel, pnlMoney, pnlShort, pnlStats, rangeMonth, WEEKDAYS } from '../lib/pnlCalendar'
-import { ORG_TZ } from '../lib/staff'
+import { leaveIndex, ORG_TZ } from '../lib/staff'
+import { buildTeam, clockLabel, initialsOf, lateLabel, TEAM_STATES, type TeamDepartment, type TeamPerson, type TeamState } from '../lib/teamToday'
 import { useAsync } from '../lib/useAsync'
 import { useOrgToday } from '../lib/useOrgToday'
-import type { AttendanceDay, LeaveDay, Summary, TopBuyer } from '../types'
+import type { AttendanceDay, Summary, TopBuyer } from '../types'
 
 /** Whether a rising number is good news for this metric (expenses and cost are where it isn't). */
 type Tone = 'up-good' | 'down-good'
@@ -83,14 +84,6 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-/** Hour of a UTC timestamp in the org's clock, as "9 AM" and as a sortable 0–23 key. */
-function orgHour(iso: string): { key: number; label: string } {
-  const d = new Date(iso)
-  const key = Number(new Intl.DateTimeFormat('en-US', { timeZone: ORG_TZ, hour: '2-digit', hour12: false }).format(d)) % 24
-  const label = new Intl.DateTimeFormat('en-US', { timeZone: ORG_TZ, hour: 'numeric', hour12: true }).format(d)
-  return { key, label }
-}
-
 /** Green for a gain, red for a loss, plain for nothing either way. */
 const gainTone = (v: number) => (v > 0 ? 'text-emerald-400' : v < 0 ? 'text-red-400' : undefined)
 
@@ -141,13 +134,13 @@ function SectionHead({ title, info, aside }: { title: string; info?: string; asi
   )
 }
 
-/** A small caps label over a figure, with an optional line under it. */
-function Figure({ label, value, valueClass, foot, title }: { label: string; value: string; valueClass?: string; foot?: string; title?: string }) {
+/** A small caps label over a figure, with an optional line under it. `dense` closes the gaps, same type. */
+function Figure({ label, value, valueClass, foot, title, dense }: { label: string; value: ReactNode; valueClass?: string; foot?: string; title?: string; dense?: boolean }) {
   return (
     <div className="min-w-0">
       <div className={CAPS}>{label}</div>
-      <div className={cx('mt-2 truncate font-figures text-[15px] font-semibold tabular-nums', valueClass ?? 'text-slate-50')} title={title ?? value}>{value}</div>
-      {foot && <div className="mt-1 text-xs leading-snug text-slate-500">{foot}</div>}
+      <div className={cx('truncate font-figures text-[15px] font-semibold tabular-nums', dense ? 'mt-1.5 leading-5' : 'mt-2', valueClass ?? 'text-slate-50')} title={title ?? (typeof value === 'string' ? value : undefined)}>{value}</div>
+      {foot && <div className={cx('text-xs leading-snug text-slate-500', dense ? 'mt-0.5' : 'mt-1')}>{foot}</div>}
     </div>
   )
 }
@@ -615,108 +608,253 @@ function RevenueByBuyer({ summary, points, unit, buyers, rangeShort, canBuyers, 
 
 // ─── Team today ───────────────────────────────────────────────────────────────
 
-interface TeamLine { key: string; label: string; labelClass: string; names: string[]; count: number; countClass?: string; countTitle?: string }
+/**
+ * Each state's avatar, bar and legend-dot colour, and its word. The avatars, the bar and the legend all
+ * read this, so a colour means the same thing everywhere in the section.
+ */
+const TEAM_STYLE: Record<TeamState, { label: string; avatar: string; bar: string; dot: string }> = {
+  in: { label: 'In', avatar: 'bg-emerald-500/25 text-emerald-200', bar: 'bg-emerald-500', dot: 'bg-emerald-500' },
+  break: { label: 'On break', avatar: 'bg-amber-500/25 text-amber-200', bar: 'bg-amber-400', dot: 'bg-amber-400' },
+  out: { label: 'Checked out', avatar: 'bg-emerald-500/[0.08] text-emerald-400/80', bar: 'bg-emerald-500/40', dot: 'bg-emerald-500/40' },
+  due: { label: 'Due later', avatar: 'border border-dashed border-slate-500 text-slate-400', bar: 'bg-slate-500', dot: 'border border-dashed border-slate-400' },
+  absent: { label: 'Absent', avatar: 'bg-red-500/20 text-red-200', bar: 'bg-red-500', dot: 'bg-red-500' },
+  leave: { label: 'On leave', avatar: 'bg-white/[0.06] text-slate-500', bar: 'bg-slate-700', dot: 'bg-slate-600' },
+}
 
-function TeamToday({ roster, leaveDays, staff, loading, error }: {
-  roster: AttendanceDay[]
-  /** Who is on leave today — never counted absent. */
-  leaveDays: LeaveDay[]
-  staff: { user_id: string; staff_name: string | null; username: string | null }[]
-  loading: boolean
-  error: string | null
-}) {
-  const stats = useMemo(() => {
-    const presentIds = new Set(roster.map((r) => r.user_id))
-    const leaveIds = new Set(leaveDays.map((d) => d.user_id))
-    // Somebody on leave isn't missing: they are listed on their own rather than as absent.
-    const absent = staff.filter((m) => !presentIds.has(m.user_id) && !leaveIds.has(m.user_id))
-    const onLeave = staff.filter((m) => !presentIds.has(m.user_id) && leaveIds.has(m.user_id))
-    const present = roster.filter((r) => r.present).length
-    return {
-      present,
-      onBreak: roster.filter((r) => r.on_break),
-      late: roster.filter(isLateLogin),
-      absent,
-      onLeave,
-      // Expected = everyone on the roster who isn't on leave.
-      expected: present + absent.length,
-    }
-  }, [roster, leaveDays, staff])
+/** The org's clock right now, in minutes since midnight. */
+function orgNowMinutes(): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: ORG_TZ, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date())
+  const part = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0)
+  return (part('hour') % 24) * 60 + part('minute')
+}
 
-  // Break first, then clock-ins by the hour they happened (org clock), then absent and leave.
-  const lines = useMemo<TeamLine[]>(() => {
-    const hours = new Map<number, { label: string; rows: AttendanceDay[] }>()
-    for (const r of roster) {
-      if (!r.login_at) continue
-      const { key, label } = orgHour(r.login_at)
-      const g = hours.get(key) ?? { label, rows: [] }
-      g.rows.push(r)
-      hours.set(key, g)
-    }
-    const out: TeamLine[] = []
-    if (stats.onBreak.length) out.push({ key: 'break', label: 'Break', labelClass: 'text-amber-400', names: stats.onBreak.map(labelOf), count: stats.onBreak.length })
-    for (const [key, g] of [...hours.entries()].sort((a, b) => a[0] - b[0])) {
-      const late = g.rows.filter(isLateLogin).length
-      out.push({
-        key: `h${key}`, label: g.label, labelClass: 'text-slate-500', names: g.rows.map(labelOf), count: g.rows.length,
-        countClass: late ? 'text-red-400' : undefined, countTitle: late ? `${late} late` : undefined,
-      })
-    }
-    if (stats.absent.length) out.push({ key: 'absent', label: 'Absent', labelClass: 'text-red-400', names: stats.absent.map(labelOf), count: stats.absent.length, countClass: 'text-red-400' })
-    if (stats.onLeave.length) out.push({ key: 'leave', label: 'Leave', labelClass: 'text-slate-500', names: stats.onLeave.map(labelOf), count: stats.onLeave.length })
-    return out
-  }, [roster, stats])
+/** One person as a disc of initials, coloured by where they stand; a red ring for a late login. */
+function TeamAvatar({ p }: { p: TeamPerson }) {
+  const st = TEAM_STYLE[p.state]
+  const bits = [p.name, st.label]
+  if (p.login) bits.push(`in ${clockLabel(p.login)}${p.lateMin ? ` (${lateLabel(p.lateMin)} late)` : ''}`)
+  if (p.logout) bits.push(`out ${clockLabel(p.logout)}`)
+  if (p.state === 'due' && p.expectedLogin) bits.push(`starts ${clockLabel(p.expectedLogin)}`)
+  const text = bits.join(' · ')
+  return (
+    <span
+      role="img"
+      aria-label={text}
+      title={text}
+      className={cx(
+        'inline-flex size-[22px] shrink-0 cursor-default items-center justify-center rounded-full text-[10px] font-semibold tracking-wide',
+        st.avatar,
+        (p.lateMin ?? 0) > 0 && 'ring-[1.5px] ring-red-400/80',
+      )}
+    >
+      {initialsOf(p.name)}
+    </span>
+  )
+}
 
-  const pct = stats.expected > 0 ? Math.round((stats.present / stats.expected) * 100) : 0
-  const counts: { label: string; value: number; bad?: boolean }[] = [
-    { label: 'in', value: stats.present },
-    { label: 'break', value: stats.onBreak.length },
-    { label: 'late', value: stats.late.length, bad: true },
-    { label: 'absent', value: stats.absent.length, bad: true },
-  ]
+/** One department: its name and what needs a look, everybody in it, and how many are in. */
+function TeamDepartmentRow({ d }: { d: TeamDepartment }) {
+  const c = d.counts
+  const pct = c.expected ? (c.clockedIn / c.expected) * 100 : 0
+  const notes: { text: string; cls: string }[] = [
+    { n: c.late, text: 'late', cls: 'text-red-400' },
+    { n: c.break, text: 'on break', cls: 'text-amber-300' },
+    { n: c.absent, text: 'absent', cls: 'text-red-400' },
+    { n: c.due, text: 'due later', cls: 'text-slate-400' },
+    { n: c.leave, text: 'on leave', cls: 'text-slate-500' },
+  ].filter((x) => x.n > 0).map((x) => ({ text: `${num(x.n)} ${x.text}`, cls: x.cls }))
+  const allIn = c.expected > 0 && c.clockedIn === c.expected
+  return (
+    <li className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t py-2 first:border-t-0 @md:grid-cols-[9.5rem_minmax(0,1fr)_auto]', HAIRLINE)}>
+      <div className="min-w-0">
+        <div className="truncate text-[13px] font-medium leading-[18px] text-slate-100" title={d.name}>{d.name}</div>
+        <div className="mt-px text-[11px] leading-[14px]">
+          {notes.length > 0
+            ? notes.map((n, i) => (
+                // The line may break at a separator, never inside "1 on break".
+                <span key={n.text}>{i > 0 && <span className="text-slate-600"> · </span>}<span className={cx('whitespace-nowrap', n.cls)}>{n.text}</span></span>
+              ))
+            : allIn ? <span className="text-emerald-400">Everyone in</span> : <span className="text-slate-500">—</span>}
+        </div>
+      </div>
+      <div className="col-span-2 row-start-2 flex flex-wrap gap-1 @md:col-span-1 @md:col-start-2 @md:row-start-1">
+        {d.people.map((p) => <TeamAvatar key={p.id} p={p} />)}
+      </div>
+      <div className="col-start-2 row-start-1 flex flex-col items-end @md:col-start-3" title={`${num(c.clockedIn)} of ${num(c.expected)} expected clocked in`}>
+        <span className="font-figures text-[13px] font-semibold tabular-nums text-slate-50">
+          {num(c.clockedIn)}<span className="text-slate-500">/{num(c.expected)}</span>
+        </span>
+        <span className="mt-1 block h-1 w-11 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
+          <span className={cx('block h-full rounded-full', allIn ? 'bg-emerald-500' : 'bg-emerald-500/70')} style={{ width: `${pct}%` }} />
+        </span>
+      </div>
+    </li>
+  )
+}
+
+/**
+ * Who is in right now, overall and by department. Read off the Attendance page's own day —
+ * the staff roster, the day's attendance sheet with its leave days, and the bot's roster for
+ * who is on a break — so a figure here can't disagree with that page. Inactive staff aren't
+ * expected; nobody is absent before their start time (they are due later).
+ */
+function TeamToday({ today, canStaff }: { today: string; canStaff: boolean }) {
+  const staffReq = useAsync(() => api.staff(), [])
+  const sheetReq = useAsync(() => api.staffAttendance({ from: today, to: today }), [today])
+  const rosterReq = useAsync(() => api.attendanceRoster(today), [today])
+  // The Staff page's department order; only its holders may read the catalogue, so anyone
+  // else gets the bands by name.
+  const deptReq = useAsync(() => (canStaff ? api.departments() : Promise.resolve(null)), [canStaff])
+
+  // "Due later" is judged against the clock, so the clock has to move.
+  const [nowMin, setNowMin] = useState(orgNowMinutes)
+  useEffect(() => {
+    const t = setInterval(() => setNowMin(orgNowMinutes()), 60_000)
+    return () => clearInterval(t)
+  }, [])
+
+  const team = useMemo(() => {
+    const people = staffReq.data ?? []
+    // useAsync keeps the last answer while the next loads: use only what is for today.
+    const sheet = sheetReq.data?.from === today ? sheetReq.data : null
+    const leave = leaveIndex(sheet?.leave_days)
+    const onLeave = new Set(people.filter((p) => leave.staff(p.id, today)).map((p) => p.id))
+    const botByStaff = new Map<number, AttendanceDay>()
+    for (const r of rosterReq.data?.date === today ? rosterReq.data.rows : []) {
+      if (r.staff_id != null && r.bot_seen) botByStaff.set(r.staff_id, r)
+    }
+    const days = buildDayViews(people, sheet?.rows ?? [], botByStaff, onLeave, new Set())
+    const order = [...(deptReq.data ?? [])].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id).map((d) => d.id)
+    return buildTeam(days, (d) => Boolean(d.bot?.on_break), nowMin, order)
+  }, [staffReq.data, sheetReq.data, rosterReq.data, deptReq.data, today, nowMin])
+
+  const loading = staffReq.loading || sheetReq.loading
+  const error = staffReq.error ?? sheetReq.error
+  const c = team.counts
+  const pct = c.expected > 0 ? Math.round((c.clockedIn / c.expected) * 100) : 0
+  const late = team.people.filter((p) => (p.lateMin ?? 0) > 0).sort((a, b) => (b.lateMin ?? 0) - (a.lateMin ?? 0))
+  const absent = team.people.filter((p) => p.state === 'absent')
+  const onBreak = team.people.filter((p) => p.state === 'break')
+  const names = (list: TeamPerson[], n = 3, extra?: (p: TeamPerson) => string) =>
+    list.slice(0, n).map((p) => `${p.name}${extra ? ` ${extra(p)}` : ''}`).join(' · ') + (list.length > n ? ` · +${list.length - n} more` : '')
+  // A footnote has one line: a lone name in full, several by first name (the full names are
+  // in the avatars' tooltips and the Late list).
+  const firstName = (p: TeamPerson) => p.name.trim().split(/\s+/)[0]
+  const shortNames = (list: TeamPerson[], n = 2) =>
+    list.length === 1 ? list[0].name : list.slice(0, n).map(firstName).join(' · ') + (list.length > n ? ` +${list.length - n}` : '')
+  const bar = TEAM_STATES.map((s) => ({ s, n: c[s] })).filter((x) => x.n > 0)
+  const attendanceLink = <Link to="/attendance" className={LINK}>Open attendance →</Link>
+  const barTotal = bar.reduce((t, x) => t + x.n, 0)
 
   return (
     <>
       <SectionHead
         title="Team today"
-        info={`Who clocked in today, by hour, in the org's clock (${ORG_TZ}). Late is judged against each person's expected login on the Staff page, or 9:00 AM where none is set. People on leave are never counted absent.`}
-        aside={!loading && !error && stats.expected > 0 ? <span className={ASIDE}>{num(stats.present)} of {num(stats.expected)} clocked in · {pct}%</span> : undefined}
+        info={`Who is in today, read off the Attendance page's day sheet in the org's clock (${ORG_TZ}). Late is against each person's expected login on the Staff page. Inactive staff aren't expected; people on leave are excused; nobody counts absent before their start time.`}
+        aside={!loading && !error && c.expected > 0 ? <span className={ASIDE}>{num(c.clockedIn)} of {num(c.expected)} clocked in · {pct}%</span> : undefined}
       />
       {loading ? (
-        <div className="mt-4 space-y-2.5">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-6" />)}</div>
+        <div className="mt-4 space-y-2.5">
+          <div className="grid grid-cols-2 gap-3 @xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8" />)}</div>
+          <Skeleton className="h-1.5" />
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}
+        </div>
       ) : error ? (
-        <p className="mt-3 text-[13px] text-slate-500">Attendance data isn't available right now.</p>
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-slate-500">
+          Attendance isn't available right now.
+          <button type="button" onClick={() => { staffReq.reload(); sheetReq.reload(); rosterReq.reload() }} className={LINK}>Try again</button>
+        </div>
+      ) : team.people.length === 0 ? (
+        <p className="mt-3 text-[13px] text-slate-500">Nobody is on the staff roster yet.</p>
       ) : (
         <>
-          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
-            {counts.map((c) => (
-              <span key={c.label} className="text-[13px] text-slate-400">
-                <span className={cx('mr-1.5 font-figures text-[15px] font-semibold tabular-nums', c.bad && c.value > 0 ? 'text-red-400' : 'text-slate-50')}>{num(c.value)}</span>
-                {c.label}
-              </span>
+          <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4 @xl:grid-cols-4">
+            <Figure
+              dense
+              label="Clocked in"
+              value={<>{num(c.clockedIn)}<span className="text-slate-500"> / {num(c.expected)}</span></>}
+              title={`${num(c.clockedIn)} of ${num(c.expected)} expected`}
+              valueClass={c.clockedIn > 0 ? 'text-emerald-400' : undefined}
+              foot={`${num(c.in + c.break)} still in · ${num(c.out)} checked out`}
+            />
+            <Figure
+              dense
+              label="Late in"
+              value={num(c.late)}
+              valueClass={c.late > 0 ? 'text-red-400' : undefined}
+              foot={late[0] ? `Worst ${lateLabel(late[0].lateMin ?? 0)} · ${firstName(late[0])}` : c.clockedIn > 0 ? 'Everyone on time' : 'Nobody in yet'}
+            />
+            <Figure
+              dense
+              label="On break"
+              value={num(c.break)}
+              valueClass={c.break > 0 ? 'text-amber-300' : undefined}
+              foot={c.break > 0 ? shortNames(onBreak) : 'Nobody right now'}
+            />
+            <Figure
+              dense
+              label="Absent"
+              value={num(c.absent)}
+              valueClass={c.absent > 0 ? 'text-red-400' : undefined}
+              foot={`${num(c.due)} due later · ${num(c.leave)} on leave`}
+            />
+          </div>
+
+          {/* Everybody at once: at work, due, absent, on leave. */}
+          <div
+            className="mt-4 flex h-1.5 gap-0.5 overflow-hidden rounded-full"
+            role="img"
+            aria-label={bar.map((x) => `${x.n} ${TEAM_STYLE[x.s].label.toLowerCase()}`).join(', ')}
+          >
+            {bar.map((x) => (
+              <div key={x.s} className={TEAM_STYLE[x.s].bar} style={{ width: `${(x.n / barTotal) * 100}%` }} title={`${num(x.n)} ${TEAM_STYLE[x.s].label.toLowerCase()}`} />
             ))}
           </div>
-          {lines.length === 0 ? (
-            <p className="mt-4 text-[13px] text-slate-500">Nobody has clocked in yet today.</p>
-          ) : (
-            <ul className="mt-3 grid gap-x-8 sm:grid-cols-2">
-              {lines.map((l) => {
-                const text = l.names.slice(0, 2).join(', ') + (l.names.length > 2 ? ` +${l.names.length - 2}` : '')
-                return (
-                  <li key={l.key} className={cx('flex items-start gap-3 border-t py-2.5 first:border-t-0 sm:[&:nth-child(2)]:border-t-0', HAIRLINE)}>
-                    <span className={cx('w-14 shrink-0 pt-0.5 font-figures text-[11px] font-medium', l.labelClass)}>{l.label}</span>
-                    <span className="line-clamp-2 min-w-0 flex-1 text-[13px] text-slate-200" title={l.names.join(', ')}>{text}</span>
-                    <span className={cx('shrink-0 font-figures text-[13px] font-semibold tabular-nums', l.countClass ?? 'text-slate-50')} title={l.countTitle}>{l.count}</span>
-                  </li>
-                )
-              })}
-            </ul>
+
+          <div className="mt-5 flex items-baseline justify-between gap-3">
+            <span className={CAPS}>By department</span>
+            <span className={CAPS}>In / expected</span>
+          </div>
+          <ul className="mt-0.5">
+            {team.departments.map((d) => <TeamDepartmentRow key={d.id ?? 'none'} d={d} />)}
+          </ul>
+
+          {(late.length > 0 || absent.length > 0) && (
+            <dl className={cx('mt-1 space-y-1 border-t pt-2 text-[12px]', HAIRLINE)}>
+              {late.length > 0 && (
+                <div className="flex gap-2.5">
+                  <dt className="w-12 shrink-0 font-figures text-[11px] font-medium text-red-400">Late</dt>
+                  <dd className="min-w-0 leading-4 text-slate-300">{names(late, 4, (p) => `+${lateLabel(p.lateMin ?? 0)}`)}</dd>
+                </div>
+              )}
+              {absent.length > 0 && (
+                <div className="flex gap-2.5">
+                  <dt className="w-12 shrink-0 font-figures text-[11px] font-medium text-red-400">Absent</dt>
+                  <dd className="min-w-0 leading-4 text-slate-300">{names(absent, 5)}</dd>
+                </div>
+              )}
+            </dl>
           )}
+
+          {/* What the colours mean, and the way to the full sheet. */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+              {TEAM_STATES.map((s) => (
+                <span key={s} className="inline-flex items-center gap-1">
+                  <span className={cx('size-1.5 rounded-full', TEAM_STYLE[s].dot)} aria-hidden />
+                  {TEAM_STYLE[s].label}
+                </span>
+              ))}
+              <span className="inline-flex items-center gap-1">
+                <span className="size-1.5 rounded-full ring-1 ring-red-400/80" aria-hidden />
+                Late in
+              </span>
+            </div>
+            {attendanceLink}
+          </div>
         </>
       )}
-      <div className="mt-5">
-        <Link to="/attendance" className={LINK}>Open attendance →</Link>
-      </div>
+      {(loading || error || team.people.length === 0) && <div className="mt-4">{attendanceLink}</div>}
     </>
   )
 }
@@ -741,15 +879,9 @@ export default function Dashboard() {
   const trends = useAsync(() => api.trends({ ...range, granularity: unit }), [range.from, range.to, unit])
   const topBuyers = useAsync(() => api.topBuyers({ ...range, limit: 5 }), [range.from, range.to])
 
-  // Team today reads the attendance roster in the org's clock. Hooks can't be conditional,
-  // so a viewer without the Attendance page gets a resolved null and no team section.
+  // Team today fetches for itself, and only for a viewer who may see the Attendance page.
   const canAttendance = canAccess('attendance')
   const today = useOrgToday()
-  const roster = useAsync(() => (canAttendance ? api.attendanceRoster(today) : Promise.resolve(null)), [today, canAttendance])
-  const staff = useAsync(() => (canAttendance ? api.attendanceStaff() : Promise.resolve(null)), [canAttendance])
-  const rosterRows = useMemo(() => roster.data?.rows ?? [], [roster.data])
-  const rosterLeave = useMemo(() => roster.data?.leave_days ?? [], [roster.data])
-  const staffRows = useMemo(() => staff.data ?? [], [staff.data])
 
   // "Updated" is the moment the headline figures last changed.
   const updatedAt = useMemo(() => (summary.data ? new Date() : null), [summary.data])
@@ -771,7 +903,7 @@ export default function Dashboard() {
 
   const blocks = [summary, trends, topBuyers]
   const failed = blocks.filter((b) => b.error)
-  const refreshAll = () => [summary, prevSummary, trends, topBuyers, roster, staff].forEach((b) => b.reload())
+  const refreshAll = () => [summary, prevSummary, trends, topBuyers].forEach((b) => b.reload())
   const refreshing = blocks.some((b) => b.refreshing)
 
   // ── Traffic-spend basis: revenue less what the traffic cost ──
@@ -930,14 +1062,8 @@ export default function Dashboard() {
               />
             </section>
             {canAttendance && (
-              <section aria-label="Team today" className={cx(CELL, 'border-t lg:border-t-0 lg:border-l', HAIRLINE)}>
-                <TeamToday
-                  roster={rosterRows}
-                  leaveDays={rosterLeave}
-                  staff={staffRows}
-                  loading={roster.loading}
-                  error={roster.error}
-                />
+              <section aria-label="Team today" className={cx(CELL, '@container border-t lg:border-t-0 lg:border-l', HAIRLINE)}>
+                <TeamToday today={today} canStaff={canAccess('staff')} />
               </section>
             )}
           </div>
