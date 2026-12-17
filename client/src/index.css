@@ -272,29 +272,21 @@ table.table-dash td :where(input, select, textarea) {
   backdrop-filter: revert-layer;
 }
 
-/* ── Dashboard P&L calendar ──────────────────────────────────────────────── */
+/* ── P&L Calendar ────────────────────────────────────────────────────────── */
 /*
- * One tile per day, in the look of a trading P&L ledger: green for a day that made money,
- * red for one that lost it, dark navy for a weekday with nothing billed and a lighter slate
- * for a quiet weekend. The green and red are the dashboard's own — the change pills' 15%
- * emerald-500 / red-500 wash under emerald-400 / red-400 figures — read from the Tailwind
- * colour variables, so they match the figures above the grid and follow the light theme
- * by themselves. The neutral tones are literal and get their own light-theme lines.
+ * The day (and month) tiles of the P&L Calendar page, in the look of a trading P&L ledger:
+ * green for a day that made money, red for one that lost it, dark navy for a weekday with
+ * nothing billed and a lighter slate for a quiet weekend. The green and red are the
+ * dashboard's own — the change pills' 15% emerald-500 / red-500 wash under emerald-400 /
+ * red-400 figures — read from the Tailwind colour variables, so they match the figures
+ * around them and follow the light theme by themselves. The neutral tones are literal and
+ * get their own light-theme lines. Only colour lives here: the tiles' layout is Tailwind
+ * on the elements (these rules are unlayered and would beat it).
  */
 .pnl-day {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.125rem;
-  min-width: 0;
-  border-radius: 0.625rem;
-  padding: 0.25rem;
-  line-height: 1.15;
-  text-align: center;
   color: #94a3b8;
   background-color: #111a2c;
-  transition: filter 0.15s ease;
+  transition: filter 0.15s ease, box-shadow 0.15s ease;
 }
 /* Listed with their light-theme selector too, so the light base tone below can't cover them. */
 :is(.pnl-day, html.light .pnl-day).pnl-up {
@@ -308,15 +300,23 @@ table.table-dash td :where(input, select, textarea) {
 .pnl-day.pnl-flat { background-color: #1e293b; color: #e2e8f0; }
 .pnl-day.pnl-off  { background-color: #2b3242; color: #a3acbd; }
 .pnl-day.pnl-future { opacity: 0.55; }
-.pnl-day:is(.pnl-up, .pnl-down, .pnl-flat):hover { filter: brightness(1.15); }
-/* Today wears a white ring, whatever its tone. */
-.pnl-day.pnl-today { box-shadow: inset 0 0 0 1.5px #ffffff; }
+button.pnl-day:not(:disabled):hover { filter: brightness(1.2); }
+button.pnl-day:focus-visible { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
 .pnl-day .pnl-sub { opacity: 0.8; }
+/* Today wears a white ring; the picked day a blue one (both, when they are the same day). */
+.pnl-day.pnl-today { box-shadow: inset 0 0 0 1.5px #ffffff; }
+.pnl-day.pnl-selected { box-shadow: inset 0 0 0 2px var(--color-blue-500); }
+.pnl-day.pnl-today.pnl-selected { box-shadow: inset 0 0 0 2px var(--color-blue-500), inset 0 0 0 3.5px #ffffff; }
+/* The running-total chart's hover dot keeps a ring of the panel's colour. */
+.pnl-run-dot { stroke: #0a0e17; }
 
 html.light .pnl-day        { background-color: #eef2f7; color: #7d90b4; }
 html.light .pnl-day.pnl-flat { background-color: #dbe3ee; color: #0b1a3b; }
 html.light .pnl-day.pnl-off  { background-color: #e2e8f0; color: #7d90b4; }
+html.light button.pnl-day:not(:disabled):hover { filter: brightness(0.97); }
 html.light .pnl-day.pnl-today { box-shadow: inset 0 0 0 1.5px #0b1a3b; }
+html.light .pnl-day.pnl-today.pnl-selected { box-shadow: inset 0 0 0 2px var(--color-blue-500), inset 0 0 0 3.5px #0b1a3b; }
+html.light .pnl-run-dot { stroke: #ffffff; }
 
 /* ── AHT Daily Billing ───────────────────────────────────────────────────── */
 /*

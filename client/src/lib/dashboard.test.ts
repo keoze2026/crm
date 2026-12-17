@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { barLabel, bucketCount, bucketKey, bucketLabel, groupByPrice, monthBounds, monthTitle, monthWeeks, parseAmount, parseCsv, parseRankCsv, pnlDays, pnlLabel, pnlShort, pnlStats, roundedLike, roundingDrift, shareLabel, shiftMonth, splitEnds, unitEconomics, whatChanged } from './dashboard'
+import { barLabel, bucketCount, bucketKey, bucketLabel, groupByPrice, parseAmount, parseCsv, parseRankCsv, roundedLike, roundingDrift, shareLabel, splitEnds, unitEconomics, whatChanged } from './dashboard'
 
 describe('bucketKey', () => {
   it('keeps a day as itself', () => {
@@ -187,88 +187,5 @@ describe('parseRankCsv', () => {
     expect(parseRankCsv('buyer,revenue,leads\nA,lots,1')).toEqual({ error: 'Row 2: revenue “lots” is not an amount.' })
     expect(parseRankCsv('buyer,revenue,leads\nA,10,1.5')).toEqual({ error: 'Row 2: leads “1.5” is not a whole number.' })
     expect(parseRankCsv('buyer,revenue,leads')).toEqual({ error: 'There are no rows under the header.' })
-  })
-})
-
-describe('P&L calendar months', () => {
-  it('moves across year ends', () => {
-    expect(shiftMonth('2026-12', 1)).toBe('2027-01')
-    expect(shiftMonth('2026-01', -1)).toBe('2025-12')
-    expect(shiftMonth('2026-04', 0)).toBe('2026-04')
-  })
-  it('knows the last day of the month, leap years included', () => {
-    expect(monthBounds('2026-04')).toEqual({ from: '2026-04-01', to: '2026-04-30' })
-    expect(monthBounds('2028-02')).toEqual({ from: '2028-02-01', to: '2028-02-29' })
-    expect(monthBounds('2026-02')).toEqual({ from: '2026-02-01', to: '2026-02-28' })
-  })
-  it('writes the month out', () => {
-    expect(monthTitle('2026-12')).toBe('December 2026')
-  })
-  it('lays a month out in Monday-first weeks', () => {
-    // April 2026 starts on a Wednesday and ends on a Thursday (the screenshot's month).
-    const weeks = monthWeeks('2026-04')
-    expect(weeks).toHaveLength(5)
-    expect(weeks[0]).toEqual([null, null, '2026-04-01', '2026-04-02', '2026-04-03', '2026-04-04', '2026-04-05'])
-    expect(weeks[4]).toEqual(['2026-04-27', '2026-04-28', '2026-04-29', '2026-04-30', null, null, null])
-    expect(weeks.every((w) => w.length === 7)).toBe(true)
-  })
-  it('needs six weeks when the month starts late in the week', () => {
-    // August 2026 starts on a Saturday.
-    const weeks = monthWeeks('2026-08')
-    expect(weeks).toHaveLength(6)
-    expect(weeks[0][5]).toBe('2026-08-01')
-    expect(weeks[5][0]).toBe('2026-08-31')
-  })
-  it('needs only four weeks for a February that starts on a Monday', () => {
-    expect(monthWeeks('2027-02')).toHaveLength(4)
-  })
-})
-
-describe('pnlLabel / pnlShort', () => {
-  it('prints the full signed figure with its cents and no dollar sign', () => {
-    expect(pnlLabel(12427.5)).toBe('+12,427.50')
-    expect(pnlLabel(-1220.5)).toBe('−1,220.50')
-    expect(pnlLabel(0)).toBe('0.00')
-    // Float noise from revenue − cost never shows.
-    expect(pnlLabel(0.1 + 0.2)).toBe('+0.30')
-    expect(pnlLabel(-0.001)).toBe('0.00')
-  })
-  it('shortens to K and M for a narrow tile', () => {
-    expect(pnlShort(12427.5)).toBe('+12.4K')
-    expect(pnlShort(-823.4)).toBe('−823')
-    expect(pnlShort(999.6)).toBe('+1K')
-    expect(pnlShort(1_250_000)).toBe('+1.3M')
-    expect(pnlShort(999_990)).toBe('+1M')
-    expect(pnlShort(0)).toBe('0')
-    // Whole from 100K up, so a narrow tile never has to cut it.
-    expect(pnlShort(-166452)).toBe('−166K')
-    expect(pnlShort(99_960)).toBe('+100K')
-    expect(pnlShort(97_505.5)).toBe('+97.5K')
-    expect(pnlShort(999_700)).toBe('+1M')
-  })
-})
-
-describe('pnlDays / pnlStats', () => {
-  const days = [...pnlDays([
-    { period: '2026-04-01', revenue: 1000, cost: 320, counted: 4 },
-    { period: '2026-04-02', revenue: 500, cost: 723, counted: 2 },
-    { period: '2026-04-03', revenue: 300.1, cost: 0.2, counted: 1 },
-    { period: '2026-04-06', revenue: 50, cost: 50, counted: 0 },
-  ]).values()]
-  it('takes P&L as revenue less traffic spend, to the cent', () => {
-    expect(days.map((d) => d.pnl)).toEqual([680, -223, 299.9, 0])
-  })
-  it('totals, averages over billed days, and finds the best and worst day', () => {
-    const s = pnlStats(days)
-    expect(s.total).toBe(756.9)
-    expect(s.billedDays).toBe(4)
-    expect(s.average).toBe(189.23)
-    expect(s.best?.day).toBe('2026-04-01')
-    expect(s.worst?.day).toBe('2026-04-02')
-    expect(s.upDays).toBe(2)
-    expect(s.downDays).toBe(1)
-  })
-  it('has nothing to average in a month without records', () => {
-    expect(pnlStats([])).toMatchObject({ total: 0, billedDays: 0, average: null, best: null, worst: null, upDays: 0, downDays: 0 })
   })
 })

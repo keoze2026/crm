@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import DailyBillingSheet, { SheetHeading } from '../components/DailyBillingSheet'
 import { DATE_PILL, DateRangeControl, type Range } from '../components/DateRange'
@@ -73,7 +74,12 @@ interface Loaded {
 export default function DailyBillingPage() {
   const { canAccess } = useAuth()
   const showCost = canAccess('campaigns')
-  const [range, setRange] = useState<Range>(todayRange)
+  // Opens on today — or on the day a link names (?day=2026-06-09, from the P&L Calendar).
+  const [params] = useSearchParams()
+  const [range, setRange] = useState<Range>(() => {
+    const day = params.get('day')
+    return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { from: day, to: day } : todayRange()
+  })
   const single = range.from === range.to
 
   // Every GET starts before the first await, so a change anyone makes to records, buyers,

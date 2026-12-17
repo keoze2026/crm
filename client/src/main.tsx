@@ -9,6 +9,8 @@ import RequirePage from './auth/RequirePage'
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import DailyBilling from './pages/DailyBilling'
+// Hidden for now (17 Dec 2026): the P&L Calendar page and its route are commented out.
+// import PnlCalendar from './pages/PnlCalendar'
 import Buyers from './pages/Buyers'
 import Vendors from './pages/Vendors'
 import PortalExpenses from './pages/PortalExpenses'
@@ -44,6 +46,10 @@ const router = createBrowserRouter([
           { path: 'daily-billing', element: <DailyBilling /> },
           { path: 'records', element: <Navigate to="/daily-billing" replace /> },
           { path: 'campaigns', element: <Navigate to="/daily-billing" replace /> },
+          // Hidden for now: the P&L Calendar reads the same analytics the Dashboard does, so it
+          // shares the Dashboard's permission (the server opens /analytics to dashboard and
+          // complete-report). Uncomment this and its import to bring the page back.
+          // { path: 'pnl-calendar', element: <RequirePage page="dashboard"><PnlCalendar /></RequirePage> },
           { path: 'buyers', element: <RequirePage page="buyers"><Buyers /></RequirePage> },
           { path: 'vendors', element: <RequirePage page="vendors"><Vendors /></RequirePage> },
           { path: 'portal-expenses', element: <RequirePage page="portal-expenses"><PortalExpenses /></RequirePage> },
