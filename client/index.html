@@ -2,8 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- The Keozx mark (same artwork as components/Brand.tsx). Browsers that read SVG icons
+         take the SVG, which brightens its rim on a dark tab strip; the PNG is the fallback
+         (its `sizes` keeps Chrome on the SVG). The touch icon fills its square: iOS rounds it. -->
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CRM</title>
     <!-- The stored theme goes on <html> before anything paints, so a light session never

@@ -505,6 +505,23 @@ table.table-billing .bill-btn:disabled { cursor: not-allowed; opacity: 0.45; bac
   background: radial-gradient(ellipse 55% 130% at 50% -55%, rgba(37, 99, 235, 0.28), transparent 70%), #04060b;
 }
 
+/* ── The Keozx logo (components/Brand.tsx) ───────────────────────────────── */
+/* The tile is the same navy in both themes; round it, a blue glow on dark, a soft shadow on
+   light. The word is white running to pale blue with a glow on dark, navy running to blue on
+   light, and the stacked logo's hairline glows on dark. The light versions are further down. */
+.brand-mark { filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.28)); }
+.brand-word {
+  background-image: linear-gradient(180deg, #ffffff 0%, #e4ecff 45%, #9db8f5 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 6px rgba(90, 140, 255, 0.35));
+}
+.brand-underline {
+  background: linear-gradient(90deg, transparent, #4f7dff 30%, #8aaeff 50%, #4f7dff 70%, transparent);
+  box-shadow: 0 0 8px rgba(79, 125, 255, 0.7);
+}
+
 /* ── Light theme ─────────────────────────────────────────────────────────── */
 /*
  * The app is painted with Tailwind colour utilities, and Tailwind 4 emits each colour as a
@@ -614,6 +631,27 @@ html.light .app-header {
 }
 html.light .app-header nav {
   box-shadow: 0 1px 2px rgba(11, 26, 59, 0.06);
+}
+/* The logo on a light page; the sign-in pages (.force-dark) keep the dark one. */
+html.light .brand-mark { filter: drop-shadow(0 1px 2px rgba(11, 26, 59, 0.28)); }
+html.light .brand-rim { opacity: 0.75; }
+html.light .brand-word {
+  background-image: linear-gradient(90deg, #0b1633 0%, #13235a 38%, #1f3fb0 70%, #2c58f0 100%);
+  filter: none;
+}
+html.light .brand-underline {
+  background: linear-gradient(90deg, transparent, #a9bff5 30%, #7e9df0 50%, #a9bff5 70%, transparent);
+  box-shadow: none;
+}
+html.light .force-dark .brand-mark { filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.28)); }
+html.light .force-dark .brand-rim { opacity: 1; }
+html.light .force-dark .brand-word {
+  background-image: linear-gradient(180deg, #ffffff 0%, #e4ecff 45%, #9db8f5 100%);
+  filter: drop-shadow(0 0 6px rgba(90, 140, 255, 0.35));
+}
+html.light .force-dark .brand-underline {
+  background: linear-gradient(90deg, transparent, #4f7dff 30%, #8aaeff 50%, #4f7dff 70%, transparent);
+  box-shadow: 0 0 8px rgba(79, 125, 255, 0.7);
 }
 
 /* No gradients in the light theme: the gradient panels of the dark theme become a flat tint. */

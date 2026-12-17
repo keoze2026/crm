@@ -1,5 +1,5 @@
 // The sign-in backdrop and card shared by Login and Enroll, to the Keoze design: a starfield
-// over black, a planet whose blue-lit rim rises behind the card, the KEOZE logo above, the
+// over black, a planet whose blue-lit rim rises behind the card, the Keozx logo above, the
 // glowing sparkle orb, title and subtitle, the Keoze AI line, then the page's own form.
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
 import { KeozeLogo, Sparkle, SparkleOrb } from './Brand'
@@ -62,7 +62,7 @@ export function AuthShell({ children, title = 'Welcome back', subtitle = 'Sign i
       <Backdrop />
 
       <header className="relative z-10 pt-7">
-        <KeozeLogo size="lg" />
+        <KeozeLogo variant="stacked" />
       </header>
 
       <main className="relative z-10 flex w-full flex-1 items-center justify-center py-14">

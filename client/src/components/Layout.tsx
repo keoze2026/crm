@@ -7,7 +7,7 @@ import { useAuth } from '../auth/AuthContext'
 import { PerformerBadge } from '../lib/performers'
 import { AUTH_ONLY_PAGES } from '../auth/pages'
 
-// App shell, to the Keoze design: a dark top bar with the KEOZE logo on the left, every page
+// App shell, to the Keoze design: a dark top bar with the Keozx logo on the left, every page
 // in a centred two-row pill (the day-to-day pages, then reports and admin), and the signed-in
 // account on the right. Below the xl breakpoint the pill folds into a menu button.
 
@@ -216,7 +216,7 @@ export default function Layout() {
           bottom edge, so it meets a dark page (the Dashboard) without a seam. */}
       <header ref={headerRef} className="app-header relative z-30 text-slate-200">
         <div className="grid grid-cols-[1fr_auto] items-center gap-4 px-4 py-3 sm:px-6 lg:px-8 xl:grid-cols-[1fr_auto_1fr] xl:py-4">
-          <Link to="/" className="justify-self-start rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50" aria-label="Keoze — home">
+          <Link to="/" className="justify-self-start rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50" aria-label="Keozx — home">
             <KeozeLogo />
           </Link>
 

@@ -15,7 +15,7 @@
 //
 // Palette: near-black page, one dark sheet, one blue accent, green only for profit and good
 // news, red only for something bad. Figures are monospace.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { DateRangeControl, type Range } from '../components/DateRange'
@@ -27,6 +27,7 @@ import { formatRangeLong, money, num, previousPeriod, rangeDays, todayRange } fr
 import { addMonths, monthBounds, monthWeeks, pnlDays, pnlLabel, pnlMoney, pnlShort, pnlStats, rangeMonth, WEEKDAYS } from '../lib/pnlCalendar'
 import { leaveIndex, ORG_TZ } from '../lib/staff'
 import { buildTeam, clockLabel, initialsOf, lateLabel, TEAM_STATES, type TeamDepartment, type TeamPerson, type TeamState } from '../lib/teamToday'
+import { clientRevenue, lastBilledDay } from '../lib/clientRevenue'
 import { useAsync } from '../lib/useAsync'
 import { useOrgToday } from '../lib/useOrgToday'
 import type { AttendanceDay, Summary, TopBuyer } from '../types'
@@ -523,36 +524,6 @@ function ExpenseSplit({ revenue, cost }: { revenue: number; cost: number }) {
   )
 }
 
-/** The top buyers by revenue, each with a bar against the first and its share of billing. */
-function TopBuyers({ rows, total }: { rows: TopBuyer[]; total: number }) {
-  const max = rows[0]?.revenue ?? 0
-  if (rows.length === 0) return null
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <span className={CAPS}>Top buyers</span>
-        <span className={CAPS}>Share</span>
-      </div>
-      <ol className="mt-1.5">
-        {rows.map((b, i) => (
-          <li
-            key={b.id}
-            className={cx('grid grid-cols-[1rem_minmax(0,5.5rem)_minmax(0,1fr)_auto_3.25rem] items-center gap-3 border-b py-2 last:border-b-0', HAIRLINE)}
-          >
-            <span className="font-figures text-[11px] tabular-nums text-slate-500">{i + 1}</span>
-            <span className="truncate text-[13px] font-semibold text-slate-100" title={b.name ?? b.code}>{b.code}</span>
-            <span className="block h-1.5 overflow-hidden rounded-full bg-white/[0.05]" aria-hidden>
-              <span className="block h-full rounded-full bg-blue-500" style={{ width: `${shareOf(b.revenue, max)}%`, minWidth: b.revenue > 0 ? 4 : 0 }} />
-            </span>
-            <span className="text-right font-figures text-[13px] font-semibold tabular-nums text-slate-50">{money(b.revenue)}</span>
-            <span className="text-right font-figures text-[11px] tabular-nums text-slate-400">{shareLabel(shareOf(b.revenue, total))}</span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  )
-}
-
 function RevenueByBuyer({ summary, points, unit, buyers, rangeShort, canBuyers, loading }: {
   summary: Summary | null
   points: RevenuePoint[]
@@ -576,7 +547,7 @@ function RevenueByBuyer({ summary, points, unit, buyers, rangeShort, canBuyers, 
       ) : !billed ? (
         <>
           <p className="mt-3 text-[13px] leading-relaxed text-slate-400">
-            No billing recorded for {rangeShort}. The daily revenue chart, expense split and buyer ranking appear once leads are counted.
+            No billing recorded for {rangeShort}. The daily revenue chart and expense split appear once leads are counted.
           </p>
           <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
             <Figure label="Total billed" value={money(s.revenue)} />
@@ -594,7 +565,7 @@ function RevenueByBuyer({ summary, points, unit, buyers, rangeShort, canBuyers, 
           </div>
           <RevenueBars points={points} unit={unit} />
           <ExpenseSplit revenue={s.revenue} cost={s.cost} />
-          <TopBuyers rows={buyers} total={s.revenue} />
+          {/* The ranking of buyers is Revenue by client, right below: every client, not five. */}
         </div>
       )}
       {canBuyers && (
@@ -602,6 +573,162 @@ function RevenueByBuyer({ summary, points, unit, buyers, rangeShort, canBuyers, 
           <Link to="/buyers" className={LINK}>Open buyers →</Link>
         </div>
       )}
+    </>
+  )
+}
+
+// ─── Revenue by client ────────────────────────────────────────────────────────
+
+/** How far back "the last billed day" is looked for when the range billed nothing. */
+const CLIENT_LOOKBACK_DAYS = 31
+/** Rows shown before "Show all", wherever the list isn't scrolling in its own box. */
+const CLIENT_CAP = 8
+
+/**
+ * Every client's billing over the range — the AHT Daily Billing page's own records and
+ * roll-up (lib/clientRevenue), so a figure here matches that page and the revenue above adds
+ * up to the Dashboard's. A range that billed nothing shows the last billed day before it,
+ * saying so, rather than an empty box. `fill`: Team today beside it sets the row's height,
+ * and from lg up the list scrolls inside whatever room that leaves.
+ */
+function RevenueByClient({ range, rangeShort, fill, onPick }: {
+  range: Range
+  rangeShort: string
+  fill: boolean
+  onPick: (day: string) => void
+}) {
+  const recReq = useAsync(
+    () => api.records({ from: range.from, to: range.to, type: 'buyer', page: 1, per_page: 9999 }),
+    [range.from, range.to],
+  )
+  const current = useMemo(() => clientRevenue(recReq.data?.data ?? []), [recReq.data])
+  const empty = !recReq.loading && !recReq.error && current.rows.length === 0
+  // Nothing billed in the range: find the last day before it that was.
+  const backReq = useAsync(
+    () => (empty
+      ? api.records({ from: addDays(range.from, -CLIENT_LOOKBACK_DAYS), to: addDays(range.from, -1), type: 'buyer', page: 1, per_page: 9999 })
+      : Promise.resolve(null)),
+    [empty, range.from],
+  )
+  const fallback = useMemo(() => {
+    const recs = backReq.data?.data ?? []
+    const day = lastBilledDay(recs)
+    return day && day < range.from ? { day, ...clientRevenue(recs.filter((r) => r.record_date === day)) } : null
+  }, [backReq.data, range.from])
+  const [all, setAll] = useState(false)
+
+  const view = empty ? fallback : current
+
+  // Where the list scrolls in its own box (fill, from lg up), say so while more is below.
+  const scroller = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || !fill) return
+    const check = () => setMore(getComputedStyle(el).position === 'absolute' && el.scrollHeight - el.scrollTop - el.clientHeight > 4)
+    check()
+    el.addEventListener('scroll', check, { passive: true })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check)
+    ro?.observe(el)
+    return () => { el.removeEventListener('scroll', check); ro?.disconnect() }
+  }, [fill, view])
+  const loading = recReq.loading || (empty && !fallback && backReq.loading)
+  const day = empty ? fallback?.day ?? null : range.from === range.to ? range.from : null
+  const max = view?.rows[0]?.totalBill ?? 0
+  const capped = !all && (view?.rows.length ?? 0) > CLIENT_CAP
+  const billingLink = <Link to={day ? `/daily-billing?day=${day}` : '/daily-billing'} className={LINK}>Open AHT Daily Billing →</Link>
+  const aside = view && view.rows.length > 0
+    ? `${plural(view.rows.length, 'client')} · ${empty && fallback ? dayShort(fallback.day) : rangeShort}`
+    : rangeShort
+
+  return (
+    <>
+      <SectionHead
+        title="Revenue by client"
+        info="Each client's billing, from the AHT Daily Billing sheet's records. Price is what the client was billed per lead on average (revenue ÷ leads), Leads the final count, Share its part of the revenue."
+        aside={<span className={ASIDE}>{aside}</span>}
+      />
+      {loading ? (
+        <div className="mt-4 space-y-2.5">
+          <div className="grid grid-cols-3 gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-9" />)}</div>
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-7" />)}
+        </div>
+      ) : recReq.error ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-slate-500">
+          Client billing isn't available right now.
+          <button type="button" onClick={recReq.reload} className={LINK}>Try again</button>
+        </div>
+      ) : !view || view.rows.length === 0 ? (
+        <p className="mt-3 text-[13px] leading-relaxed text-slate-500">
+          No client billing for {rangeShort}, nor in the month before it.
+        </p>
+      ) : (
+        <>
+          {empty && fallback && (
+            <p className="mt-2 text-[13px] leading-relaxed text-slate-400">
+              Nothing billed for {rangeShort} yet. Showing <span className="font-medium text-slate-200">{dayShort(fallback.day)}</span>, the last billed day.{' '}
+              <button type="button" onClick={() => onPick(fallback.day)} className={LINK}>View that day</button>
+            </p>
+          )}
+          <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
+            <Figure dense label="Revenue" value={money(view.revenue)} />
+            <Figure dense label="Leads billed" value={num(view.leads)} />
+            <Figure dense label="Avg price" value={view.avgPrice === null ? '—' : money(view.avgPrice)} />
+          </div>
+          <div className={cx('mt-4', fill && 'lg:relative lg:min-h-[9rem] lg:flex-1')}>
+            <div ref={scroller} className={cx('overflow-x-auto', fill && 'lg:absolute lg:inset-0 lg:overflow-y-auto')}>
+              <table className="table-dash w-full min-w-[19rem] border-collapse text-left">
+                <thead className={cx('bg-[#0a0e17]', fill && 'lg:sticky lg:top-0 lg:z-10')}>
+                  <tr className={cx('border-b', HAIRLINE)}>
+                    <th scope="col" className={cx(CAPS, 'w-7')}>#</th>
+                    <th scope="col" className={CAPS}>Client</th>
+                    <th scope="col" className={cx(CAPS, 'hidden text-right sm:table-cell')}>Price</th>
+                    <th scope="col" className={cx(CAPS, 'text-right')}>Leads</th>
+                    <th scope="col" className={cx(CAPS, 'text-right')}>Revenue</th>
+                    <th scope="col" className={cx(CAPS, 'text-right')}>Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.rows.map((r, i) => (
+                    <tr
+                      key={r.key}
+                      className={cx('border-b last:border-b-0', HAIRLINE, capped && i >= CLIENT_CAP && (fill ? 'max-lg:hidden' : 'hidden'))}
+                    >
+                      <td className="font-figures text-[11px] tabular-nums text-slate-500">{i + 1}</td>
+                      <td className="max-w-[9rem] truncate text-[13px] font-semibold text-slate-100" title={r.code}>{r.code}</td>
+                      <td className="hidden text-right font-figures text-[12px] tabular-nums text-slate-400 sm:table-cell">{money(r.rate)}</td>
+                      <td className="text-right font-figures text-[12px] tabular-nums text-slate-300">{num(r.finalCount)}</td>
+                      <td className="text-right font-figures text-[13px] font-semibold tabular-nums text-slate-50">{money(r.totalBill)}</td>
+                      <td className="text-right">
+                        <span className="inline-flex items-center justify-end gap-2">
+                          <span className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-white/[0.05] sm:block" aria-hidden>
+                            <span className="block h-full rounded-full bg-blue-500" style={{ width: `${shareOf(r.totalBill, max)}%`, minWidth: r.totalBill > 0 ? 3 : 0 }} />
+                          </span>
+                          <span className="w-10 font-figures text-[11px] tabular-nums text-slate-400">{shareLabel(shareOf(r.totalBill, view.revenue))}</span>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-4">
+            {view.rows.length > CLIENT_CAP ? (
+              <button type="button" onClick={() => setAll((a) => !a)} className={cx(LINK, fill && 'lg:hidden')}>
+                {all ? 'Show fewer' : `Show all ${num(view.rows.length)} clients`}
+              </button>
+            ) : <span className={cx(fill && 'lg:hidden')} />}
+            {fill && (
+              <span className={cx(ASIDE, 'hidden lg:inline', !more && 'invisible')} aria-hidden={!more}>
+                Scroll the list for all {num(view.rows.length)} clients
+              </span>
+            )}
+            {billingLink}
+          </div>
+        </>
+      )}
+      {(loading || recReq.error || !view || view.rows.length === 0) && <div className="mt-auto pt-4">{billingLink}</div>}
     </>
   )
 }
@@ -837,7 +964,7 @@ function TeamToday({ today, canStaff }: { today: string; canStaff: boolean }) {
           )}
 
           {/* What the colours mean, and the way to the full sheet. */}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-3">
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
               {TEAM_STATES.map((s) => (
                 <span key={s} className="inline-flex items-center gap-1">
@@ -854,7 +981,7 @@ function TeamToday({ today, canStaff }: { today: string; canStaff: boolean }) {
           </div>
         </>
       )}
-      {(loading || error || team.people.length === 0) && <div className="mt-4">{attendanceLink}</div>}
+      {(loading || error || team.people.length === 0) && <div className="mt-auto pt-4">{attendanceLink}</div>}
     </>
   )
 }
@@ -1045,24 +1172,31 @@ export default function Dashboard() {
             </section>
           </div>
 
-          {/* Revenue by buyer beside the team's day. */}
+          {/* Revenue by buyer, then by client, beside the team's day. */}
           <div className={cx('grid border-t', HAIRLINE, canAttendance && 'lg:grid-cols-2')}>
-            <section
-              aria-label="Revenue by buyer"
-              className={cx(CELL, 'transition-opacity', (summary.refreshing || trends.refreshing || topBuyers.refreshing) && 'opacity-60')}
-            >
-              <RevenueByBuyer
-                summary={s}
-                points={revenuePoints}
-                unit={unit}
-                buyers={topBuyers.data ?? []}
-                rangeShort={rangeShort}
-                canBuyers={canAccess('buyers')}
-                loading={summary.loading}
-              />
-            </section>
+            {/* A column of its own, so Revenue by client takes the height Team today leaves; both
+                columns end on the same line (each section's footer sits on the bottom). */}
+            <div className="flex min-w-0 flex-col">
+              <section
+                aria-label="Revenue by buyer"
+                className={cx(CELL, 'transition-opacity', (summary.refreshing || trends.refreshing || topBuyers.refreshing) && 'opacity-60')}
+              >
+                <RevenueByBuyer
+                  summary={s}
+                  points={revenuePoints}
+                  unit={unit}
+                  buyers={topBuyers.data ?? []}
+                  rangeShort={rangeShort}
+                  canBuyers={canAccess('buyers')}
+                  loading={summary.loading}
+                />
+              </section>
+              <section aria-label="Revenue by client" className={cx(CELL, 'flex flex-1 flex-col border-t', HAIRLINE)}>
+                <RevenueByClient range={range} rangeShort={rangeShort} fill={canAttendance} onPick={(iso) => setRange({ from: iso, to: iso })} />
+              </section>
+            </div>
             {canAttendance && (
-              <section aria-label="Team today" className={cx(CELL, '@container border-t lg:border-t-0 lg:border-l', HAIRLINE)}>
+              <section aria-label="Team today" className={cx(CELL, '@container flex flex-col border-t lg:border-t-0 lg:border-l', HAIRLINE)}>
                 <TeamToday today={today} canStaff={canAccess('staff')} />
               </section>
             )}
