@@ -30,12 +30,20 @@ import {
   bucketCount,
   bucketLabel,
   groupByPrice,
+  monthBounds,
+  monthTitle,
+  monthWeeks,
   parseAmount,
   parseRankCsv,
+  pnlDays,
+  pnlLabel,
+  pnlShort,
+  pnlStats,
   roundingDrift,
   type ImportedRow,
   shareLabel,
   shareOf,
+  shiftMonth,
   splitEnds,
   unitEconomics,
   whatChanged,
@@ -318,7 +326,7 @@ function WhatChangedCard({ sentence, rows, basisLabel, prevLabel, loading, dim }
   dim: boolean
 }) {
   return (
-    <Panel className="p-4" dim={dim}>
+    <Panel className="h-full p-4" dim={dim}>
       <div className="flex flex-col gap-1 md:flex-row md:items-start md:justify-between md:gap-6">
         <div className="min-w-0">
           <h2 className={TITLE}>What changed</h2>
@@ -352,6 +360,162 @@ function WhatChangedCard({ sentence, rows, basisLabel, prevLabel, loading, dim }
           </tbody>
         </table>
       </div>
+    </Panel>
+  )
+}
+
+// ─── P&L calendar ─────────────────────────────────────────────────────────────
+
+const CAL_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+/** "Fri, Dec 4" — a tile's tooltip and the best / worst day. */
+const dayShort = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+
+const pnlTone = (v: number) => (v > 0 ? 'text-emerald-400' : v < 0 ? 'text-red-400' : 'text-slate-50')
+
+function PnlStat({ label, value, foot, valueClass, big }: { label: string; value: string; foot?: string; valueClass?: string; big?: boolean }) {
+  return (
+    <div className="min-w-0 bg-[#0a0e17] px-3 py-2">
+      <div className="truncate text-[11px] text-slate-500">{label}</div>
+      <div className={cx('mt-0.5 truncate font-figures font-semibold tabular-nums', big ? 'text-base' : 'text-sm', valueClass ?? 'text-slate-50')} title={value}>{value}</div>
+      {foot && <div className="truncate text-[11px] text-slate-500">{foot}</div>}
+    </div>
+  )
+}
+
+/**
+ * P&L by month as a calendar, in the look of a trading P&L ledger: one tile per day, green
+ * for a day that made money and red for one that lost it, on the same traffic-spend basis
+ * as the KPI row (revenue − traffic spend). It keeps its own month, paged with the arrows;
+ * it opens on the month the page's date range ends in and follows the range when it moves.
+ * A tile prints the figure with its cents, or a short "+12.4K" when the card is too narrow
+ * for that (the tooltip always has the exact amounts).
+ */
+function PnlCalendarCard({ anchor, today }: { anchor: string; today: string }) {
+  const anchorMonth = anchor.slice(0, 7)
+  const thisMonth = today.slice(0, 7)
+  const [month, setMonth] = useState(anchorMonth)
+  // Follow the page's range: a new range end moves the calendar to its month.
+  const [seenAnchor, setSeenAnchor] = useState(anchorMonth)
+  if (seenAnchor !== anchorMonth) {
+    setSeenAnchor(anchorMonth)
+    setMonth(anchorMonth)
+  }
+
+  const bounds = useMemo(() => monthBounds(month), [month])
+  const trends = useAsync(() => api.trends({ ...bounds, granularity: 'day' }), [bounds.from, bounds.to])
+  // While another month loads, the last answer is a different month's: show nothing of it.
+  const pending = trends.loading || trends.refreshing
+  const byDay = useMemo(
+    () => pnlDays((trends.data ?? []).filter((p) => p.period >= bounds.from && p.period <= bounds.to)),
+    [trends.data, bounds.from, bounds.to],
+  )
+  const stats = useMemo(() => pnlStats([...byDay.values()]), [byDay])
+  const weeks = useMemo(() => monthWeeks(month), [month])
+
+  const subtitle = pending
+    ? 'Revenue − traffic spend, by day'
+    : stats.billedDays === 0
+    ? 'Nothing billed this month'
+    : `Revenue − traffic spend · ${num(stats.upDays)} up, ${num(stats.downDays)} down of ${num(stats.billedDays)} billed ${stats.billedDays === 1 ? 'day' : 'days'}`
+
+  const navBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent'
+
+  return (
+    <Panel className="flex h-full flex-col p-4" dim={trends.refreshing}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className={TITLE}>P&amp;L calendar</h2>
+          <p className={SUBTITLE}>{subtitle}</p>
+        </div>
+        <div className="flex items-center gap-1">
+          {month !== thisMonth && (
+            <button type="button" onClick={() => setMonth(thisMonth)} className={cx('mr-1 text-[11px]', LINK)}>This month</button>
+          )}
+          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} className={navBtn} aria-label="Previous month" title="Previous month">
+            {svg(<path d="m15 18-6-6 6-6" />, 16)}
+          </button>
+          <span className="w-[8.5rem] text-center text-sm font-semibold text-slate-50" aria-live="polite">{monthTitle(month)}</span>
+          <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} disabled={month >= thisMonth} className={navBtn} aria-label="Next month" title="Next month">
+            {svg(<path d="m9 18 6-6-6-6" />, 16)}
+          </button>
+        </div>
+      </div>
+
+      {/* The month in four figures. */}
+      <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-white/[0.06] bg-white/[0.06] sm:grid-cols-4">
+        <PnlStat
+          label="Total P&L"
+          value={pending ? '—' : signedMoney(stats.total)}
+          valueClass={pending ? undefined : pnlTone(stats.total)}
+          foot={pending ? undefined : `${num(stats.billedDays)} billed ${stats.billedDays === 1 ? 'day' : 'days'}`}
+          big
+        />
+        <PnlStat
+          label="Daily average"
+          value={pending || stats.average === null ? '—' : signedMoney(stats.average)}
+          valueClass={pending || stats.average === null ? undefined : pnlTone(stats.average)}
+          foot="per billed day"
+        />
+        <PnlStat
+          label="Best day"
+          value={pending || !stats.best ? '—' : signedMoney(stats.best.pnl)}
+          valueClass={pending || !stats.best ? undefined : pnlTone(stats.best.pnl)}
+          foot={pending || !stats.best ? undefined : dayShort(stats.best.day)}
+        />
+        <PnlStat
+          label="Worst day"
+          value={pending || !stats.worst ? '—' : signedMoney(stats.worst.pnl)}
+          valueClass={pending || !stats.worst ? undefined : pnlTone(stats.worst.pnl)}
+          foot={pending || !stats.worst ? undefined : dayShort(stats.worst.day)}
+        />
+      </div>
+
+      {trends.error && !pending ? (
+        <EmptyHint message="The month's figures aren't available right now." />
+      ) : (
+        // A container: the tiles switch between the full figure and the short one by the
+        // card's own width, not the window's.
+        <div className="@container mt-3">
+          <div className="grid grid-cols-7 gap-1 @xl:gap-1.5">
+            {CAL_WEEKDAYS.map((d) => (
+              <div key={d} className={cx(CAPS, 'pb-0.5 text-center')}>{d}</div>
+            ))}
+            {weeks.flat().map((iso, i) => {
+              if (!iso) return <div key={`pad${i}`} aria-hidden />
+              const p = pending ? undefined : byDay.get(iso)
+              const weekend = i % 7 >= 5
+              const future = iso > today
+              const tone = p ? (p.pnl > 0 ? 'pnl-up' : p.pnl < 0 ? 'pnl-down' : 'pnl-flat') : weekend ? 'pnl-off' : ''
+              const label = p
+                ? `${dayShort(iso)}\nP&L ${signedMoney(p.pnl)}\nBilled ${money(p.revenue)} · traffic ${money(p.cost)}\n${num(p.counted)} counted ${p.counted === 1 ? 'lead' : 'leads'}`
+                : `${dayShort(iso)}${future ? '' : ' · nothing billed'}`
+              return (
+                <div
+                  key={iso}
+                  className={cx('pnl-day h-12 @xl:h-14 @3xl:h-16', tone, future && 'pnl-future', iso === today && 'pnl-today')}
+                  title={label}
+                  aria-label={label.replace(/\n/g, ', ')}
+                >
+                  <span className="text-[10px] font-semibold @xl:text-[11px]">{Number(iso.slice(8))}</span>
+                  {pending ? (
+                    <span className="h-3 w-3/5 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" aria-hidden />
+                  ) : p ? (
+                    <>
+                      <span className="max-w-full truncate font-figures text-[10px] font-semibold tabular-nums @md:text-[11px] @xl:hidden">{pnlShort(p.pnl)}</span>
+                      <span className="hidden max-w-full truncate font-figures text-[11px] font-semibold tabular-nums @xl:inline @2xl:text-[12px] @3xl:text-[13px]">{pnlLabel(p.pnl)}</span>
+                      <span className="pnl-sub hidden max-w-full truncate text-[9px] @xl:inline">{num(p.counted)} {p.counted === 1 ? 'lead' : 'leads'}</span>
+                    </>
+                  ) : (
+                    !weekend && !future && <span className="font-figures text-[11px]" aria-hidden>—</span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </Panel>
   )
 }
@@ -1583,14 +1747,23 @@ function DashboardPage() {
           />
         </div>
 
-        <WhatChangedCard
-          sentence={curr && before ? whatChanged(curr, before, prevLabel) : ''}
-          rows={changeRows}
-          basisLabel={`Traffic-spend basis · ${rangeShort} vs ${prevLabel}`}
-          prevLabel={prevLabel}
-          loading={summary.loading || prevSummary.loading}
-          dim={kpiDim}
-        />
+        {/* What changed beside the month's P&L calendar — half the width each on a wide
+            screen, so the calendar takes about a quarter of it. */}
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <div className="min-w-0">
+            <WhatChangedCard
+              sentence={curr && before ? whatChanged(curr, before, prevLabel) : ''}
+              rows={changeRows}
+              basisLabel={`Traffic-spend basis · ${rangeShort} vs ${prevLabel}`}
+              prevLabel={prevLabel}
+              loading={summary.loading || prevSummary.loading}
+              dim={kpiDim}
+            />
+          </div>
+          <div className="min-w-0">
+            <PnlCalendarCard anchor={range.to} today={today} />
+          </div>
+        </div>
 
         {/* Revenue by day beside the money breakdown. On a wide screen the day table takes
             the height of the right column and scrolls inside it ([contain:size] keeps a long
