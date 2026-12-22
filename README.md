@@ -84,9 +84,15 @@ The difference between the two is the **gross margin**.
 A `record_type` of `buyer` links to a buyer (revenue); `campaign` links to a
 campaign + traffic `source` (cost).
 
+**Retention.** `call_records` (the AHT Daily Billing sheet, and so the P&L built from
+it) are kept for **two years**. `database/cleanup.php`, run daily from cron, deletes
+records older than 730 days, then any buyer or campaign created before that cutoff
+that has no records left. Run it with no argument: a number given to it (for example
+an old cron line that still says `40`) overrides the two-year default.
+
 `vendors` / `vendor_payments`, `portal_expenses` and all the Staff, Queues and
 Review tables are standalone reference tables (no `call_records` link), so the
-40-day cleanup never touches them — their data is kept indefinitely. The Vendors
+2-year cleanup never touches them — their data is kept indefinitely. The Vendors
 "Payments" figure is derived (`converted_calls × price`), not stored.
 
 **The check-in bot's tables** (`attendance_staff`, `attendance_days`,

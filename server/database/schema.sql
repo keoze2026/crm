@@ -2,7 +2,7 @@
 -- Pay-per-call / call-forwarding CRM.
 -- Run with: psql -U postgres -d crm -f database/schema.sql
 
--- Users / operators. This is the one table the 40-day data-retention job never
+-- Users / operators. This is the one table the 2-year data-retention job never
 -- touches (see database/cleanup.php). Created but deliberately NOT dropped on
 -- reseed so accounts survive a schema reload.
 --
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_user    ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 
--- Audit trail (migration 009): who did what, when. Never pruned by the 40-day job.
+-- Audit trail (migration 009): who did what, when. Never pruned by the 2-year job.
 CREATE TABLE IF NOT EXISTS audit_log (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id     BIGINT      REFERENCES users(id) ON DELETE SET NULL,
@@ -121,6 +121,8 @@ CREATE TABLE campaigns (
 -- A single daily call-volume record.
 --   record_type = 'buyer'    -> revenue side  (buyer_id set, campaign_id/source null)
 --   record_type = 'campaign' -> cost side     (campaign_id + source set, buyer_id null)
+-- These are the AHT Daily Billing sheet, and the P&L is worked out from them. Kept for
+-- two years: the retention job (database/cleanup.php) deletes rows older than 730 days.
 CREATE TABLE call_records (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     record_date  DATE        NOT NULL,
@@ -152,7 +154,7 @@ CREATE INDEX idx_call_records_type_date   ON call_records (record_type, record_d
 
 -- Monthly portal (provider) expenses — powers the Portal Expenses page. Each row is
 -- one provider's expenses for one month. Standalone: no call_records link, so the
--- 40-day retention job (database/cleanup.php) never touches it — data is kept
+-- 2-year retention job (database/cleanup.php) never touches it — data is kept
 -- indefinitely (like users / destinations). `month` = first day of the month.
 -- `total_amount` is stored, not derived: a row can be a flat lump sum (e.g. BYOC)
 -- independent of the component columns.
@@ -177,7 +179,7 @@ CREATE INDEX IF NOT EXISTS idx_portal_expenses_month ON portal_expenses (month);
 -- Vendors (traffic sources) — powers the Vendors page. Tabs are the union of the distinct
 -- campaign sources (call_records.source) and the rows below, keyed by NAME. `vendors` holds
 -- manually-added vendors + the opening Advance the ledger starts from; `vendor_payments`
--- holds the dated ledger rows. Both standalone (no call_records link) so the 40-day cleanup
+-- holds the dated ledger rows. Both standalone (no call_records link) so the 2-year cleanup
 -- never touches them. The "Payments" column in the UI is derived (converted_calls * price),
 -- and so is the Due/Advance balance: opening_advance + Σ(amount_paid − payments), where the
 -- rows before the viewed period carry the balance forward (see 014_vendor_opening_advance).
@@ -214,7 +216,7 @@ CREATE INDEX IF NOT EXISTS idx_vendor_payments_date   ON vendor_payments (entry_
 -- has in queue_assignment_codes, so it can never disagree with the queues shown next to it;
 -- Sr. No. is positional too. There is no reporting date: `created_at` is the day the record
 -- was keyed in and is what the History section groups by. Standalone (no call_records link),
--- so the 40-day cleanup never touches them.
+-- so the 2-year cleanup never touches them.
 CREATE TABLE IF NOT EXISTS queue_people (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name       TEXT        NOT NULL,
@@ -257,7 +259,7 @@ CREATE INDEX IF NOT EXISTS idx_queue_assignment_codes_code ON queue_assignment_c
 -- `review_entries` holds one row per person per tab, told apart by `kind`: 'performance'
 -- (rating + percentage) or 'behaviour' (rating + month). Ratings are stored as the wording
 -- the dropdowns show. `department_id` is SET NULL on delete so dropping a department can't
--- take a month of reviews with it. Standalone (no call_records link), so the 40-day cleanup
+-- take a month of reviews with it. Standalone (no call_records link), so the 2-year cleanup
 -- never touches them.
 CREATE TABLE IF NOT EXISTS review_departments (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
