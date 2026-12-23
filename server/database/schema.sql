@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_user    ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 
--- Audit trail (migration 009): who did what, when. Never pruned by the 2-year job.
+-- Audit trail (migration 009): who did what, when. Pruned by the 2-year job
+-- (database/cleanup.php): entries older than 730 days are deleted.
 CREATE TABLE IF NOT EXISTS audit_log (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id     BIGINT      REFERENCES users(id) ON DELETE SET NULL,

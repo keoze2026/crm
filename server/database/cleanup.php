@@ -11,8 +11,11 @@ declare(strict_types=1);
  *   2. Deletes buyers/campaigns created before the cutoff that have no records
  *      left (so stale, inactive entities are cleaned up once their last record
  *      ages out — but anything created recently or still referenced is kept).
+ *   3. Deletes audit_log rows (the System Logs page) written before the cutoff,
+ *      login/logout events included, so the trail covers the same two years.
  *
- * The `users` table is never touched.
+ * Nothing else is touched: users, staff, reviews, vendors and the other standalone
+ * tables are kept indefinitely.
  *
  * Run daily from cron (see MAINTENANCE.md), with no argument so the default applies:
  *   php /var/www/crm_dash/crm/server/database/cleanup.php
@@ -53,16 +56,20 @@ try {
     );
     $campaigns->execute([':cutoff' => $cutoff]);
 
+    $audit = $pdo->prepare('DELETE FROM audit_log WHERE created_at < :cutoff');
+    $audit->execute([':cutoff' => $cutoff]);
+
     $pdo->commit();
 
     printf(
-        "[%s] retention=%dd cutoff=%s  removed records=%d buyers=%d campaigns=%d\n",
+        "[%s] retention=%dd cutoff=%s  removed records=%d buyers=%d campaigns=%d audit=%d\n",
         date('c'),
         $days,
         $cutoff,
         $records->rowCount(),
         $buyers->rowCount(),
-        $campaigns->rowCount()
+        $campaigns->rowCount(),
+        $audit->rowCount()
     );
 } catch (\Throwable $e) {
     if ($pdo->inTransaction()) {

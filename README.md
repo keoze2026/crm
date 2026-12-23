@@ -87,7 +87,8 @@ campaign + traffic `source` (cost).
 **Retention.** `call_records` (the AHT Daily Billing sheet, and so the P&L built from
 it) are kept for **two years**. `database/cleanup.php`, run daily from cron, deletes
 records older than 730 days, then any buyer or campaign created before that cutoff
-that has no records left. Run it with no argument: a number given to it (for example
+that has no records left, then System Logs (`audit_log`) entries older than the same
+cutoff. Run it with no argument: a number given to it (for example
 an old cron line that still says `40`) overrides the two-year default.
 
 `vendors` / `vendor_payments`, `portal_expenses` and all the Staff, Queues and
