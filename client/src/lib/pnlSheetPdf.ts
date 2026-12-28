@@ -1,12 +1,11 @@
 import { jsPDF } from 'jspdf'
 import autoTable, { type CellDef, type RowInput, type Styles } from 'jspdf-autotable'
 import { money2, num } from './format'
-import { PNL_SOURCE_LABELS, dayLabel, pnlTotals, type PnlRow, type PnlTotals } from './pnlSheet'
+import { dayLabel, pnlTotals, type PnlRow, type PnlTotals } from './pnlSheet'
 
 /**
  * The P&L Sheet as a printed page, for any period: the four totals as tiles, then the days
- * that have figures — Date · Traffic source leads · Client leads · Difference · Profit ·
- * Source — and the navy TOTAL band. A period that runs over more than one month is printed
+ * that have figures — Date · Case In · Case Out · D Count · PPM — and the navy TOTAL band. A period that runs over more than one month is printed
  * month by month, each under its own band with its own subtotal, so five months of history
  * read as five sheets on one document.
  *
@@ -78,7 +77,6 @@ function dayRow(r: PnlRow): RowInput {
     figure(case_out.value, num, case_out.overrides),
     figure(r.dCount, num, false),
     figure(ppm.value, money2, ppm.overrides, { fontStyle: 'bold' }),
-    { content: PNL_SOURCE_LABELS[r.source], styles: r.source === 'corrected' ? { textColor: AMBER } : { textColor: MUTED } },
   ]
 }
 
@@ -93,7 +91,6 @@ function totalsRow(label: string, t: PnlTotals, grand: boolean): RowInput {
     { content: num(t.caseOut), styles: { ...styles, ...right } },
     { content: num(t.dCount), styles: { ...styles, ...right } },
     { content: money2(t.ppm), styles: { ...styles, ...right } },
-    { content: days(t.days), styles },
   ]
 }
 
@@ -119,10 +116,10 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   const w = (pageW - 2 * M - gap * 3) / 4
   const gain = totals.ppm >= 0
   const perDay = (n: number) => (totals.days > 0 ? `${num(Math.round(n / totals.days))} a day on average` : 'no figures')
-  tile(doc, M, 78, w, BLUE_TILE, BLUE, 'Traffic source leads', num(totals.caseIn), perDay(totals.caseIn))
-  tile(doc, M + (w + gap), 78, w, BLUE_TILE, BLUE, 'Client leads', num(totals.caseOut), perDay(totals.caseOut))
-  tile(doc, M + 2 * (w + gap), 78, w, CYAN, NAVY, 'Difference', num(totals.dCount), 'client minus traffic source')
-  tile(doc, M + 3 * (w + gap), 78, w, gain ? GREEN_TILE : ROSE_TILE, gain ? GREEN : RED, 'Profit', money2(totals.ppm),
+  tile(doc, M, 78, w, BLUE_TILE, BLUE, 'Case In', num(totals.caseIn), perDay(totals.caseIn))
+  tile(doc, M + (w + gap), 78, w, BLUE_TILE, BLUE, 'Case Out', num(totals.caseOut), perDay(totals.caseOut))
+  tile(doc, M + 2 * (w + gap), 78, w, CYAN, NAVY, 'D Count', num(totals.dCount), 'case out minus case in')
+  tile(doc, M + 3 * (w + gap), 78, w, gain ? GREEN_TILE : ROSE_TILE, gain ? GREEN : RED, 'PPM', money2(totals.ppm),
     totals.days > 0 ? `${money2(totals.ppm / totals.days)} a day on average` : 'no figures')
 
   // The days, month by month when the period runs over more than one.
@@ -131,25 +128,25 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   for (const month of months) {
     const rows = input.rows.filter((r) => r.day.startsWith(month))
     if (months.length > 1) {
-      body.push([{ content: monthName(month), colSpan: 6, styles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', halign: 'left' } }])
+      body.push([{ content: monthName(month), colSpan: 5, styles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', halign: 'left' } }])
     }
     body.push(...rows.map(dayRow))
     if (months.length > 1) body.push(totalsRow(`${monthName(month)} total`, pnlTotals(rows), false))
   }
   if (input.rows.length === 0) {
-    body.push([{ content: 'No figures in this period.', colSpan: 6, styles: { halign: 'center', textColor: MUTED } }])
+    body.push([{ content: 'No figures in this period.', colSpan: 5, styles: { halign: 'center', textColor: MUTED } }])
   }
   body.push(totalsRow('TOTAL', totals, true))
 
   autoTable(doc, {
     startY: 78 + 50 + 16,
     theme: 'grid',
-    head: [['Date', 'Traffic Source Leads', 'Client Leads', 'Difference', 'Profit', 'Source']],
+    head: [['Date', 'Case In', 'Case Out', 'D Count', 'PPM']],
     body,
     styles: baseStyles,
     headStyles: navyHead,
     bodyStyles: { fillColor: CYAN },
-    columnStyles: { 0: { cellWidth: 96 }, 5: { cellWidth: 78 } },
+    columnStyles: { 0: { cellWidth: 120 } },
     margin: { left: M, right: M, top: 40, bottom: 40 },
     // A month's band is never left alone at the foot of a page.
     rowPageBreak: 'avoid',
@@ -161,7 +158,7 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   const pageH = doc.internal.pageSize.getHeight()
   doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(...MUTED)
   doc.text(
-    'Difference = Client leads minus Traffic source leads  ·  Profit = Client billing minus Traffic source cost  ·  Amber: typed over the AHT Daily Billing figure',
+    'D Count = Case Out minus Case In  ·  PPM = client billing minus traffic source cost  ·  Amber: typed over the AHT Daily Billing figure',
     M, Math.min(endY + 14, pageH - 24),
   )
   if (pages > 1) {

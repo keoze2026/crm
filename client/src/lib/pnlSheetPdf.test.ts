@@ -27,8 +27,8 @@ describe('buildPnlSheetPdf', () => {
     const doc = buildPnlSheetPdf({ from: '2026-11-01', to: '2026-11-30', rows: pnlRangeRows('2026-11-01', '2026-11-30', november) })
     expect(doc.getNumberOfPages()).toBe(1)
     const text = textOf(doc)
-    for (const piece of ['P&L Sheet', '01-Nov-26 to 30-Nov-26', 'Traffic Source Leads', 'Client Leads', 'Difference', 'Profit',
-      '02-Nov-26', '24-Nov-26', '1,995', '$14,991.00', 'Typed over', 'TOTAL', '4,864', '5,521', '$51,357.00', '3 days']) {
+    for (const piece of ['P&L Sheet', '01-Nov-26 to 30-Nov-26', 'Case In', 'Case Out', 'D Count', 'PPM',
+      '02-Nov-26', '24-Nov-26', '1,995', '$14,991.00', 'TOTAL', '4,864', '5,521', '$51,357.00', '3 days']) {
       expect(text).toContain(piece)
     }
     // One month: no month bands or subtotals.

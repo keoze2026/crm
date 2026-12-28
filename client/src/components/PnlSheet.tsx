@@ -2,7 +2,7 @@ import { useRef, type KeyboardEvent } from 'react'
 import { api } from '../api/client'
 import { money2, num } from '../lib/format'
 import {
-  PNL_FIELDS, PNL_LABELS, PNL_SOURCE_LABELS, cellChange, cellText, dayLabel, parseField, pnlTotals, weekdayLabel,
+  PNL_FIELDS, PNL_LABELS, cellChange, cellText, dayLabel, parseField, pnlTotals, weekdayLabel,
   type PnlCell, type PnlField, type PnlRow,
 } from '../lib/pnlSheet'
 import { useServerDraft } from '../lib/useServerDraft'
@@ -12,10 +12,10 @@ import { RevertIcon } from './sheetIcons'
 import { cx } from './ui'
 
 /**
- * The P&L Sheet for one month — the team's own Excel sheet, column for column, under the
- * app's names for the figures (the Excel's are in each heading's tooltip):
+ * The P&L Sheet for one month — the team's own Excel sheet, column for column and under
+ * its own headings (what each one means is in the heading's tooltip):
  *
- *   DATE · TRAFFIC SOURCE LEADS · CLIENT LEADS · DIFFERENCE · PROFIT · SOURCE
+ *   DATE · CASE IN · CASE OUT · D COUNT · PPM
  *
  * There is a line for every day, weekends too, and no add row: the days are the rows. A
  * Saturday or Sunday reads a shade quieter, as on the Dashboard's P&L calendar, and is
@@ -24,8 +24,9 @@ import { cx } from './ui'
  * day without records is simply typed. A row saves when focus leaves it, like every other
  * sheet. Emptying a cell drops what was typed, which brings the automatic figure back.
  *
- * DIFFERENCE is worked out (Client leads − Traffic source leads) and never typed. SOURCE says where the day's
- * figures came from and carries the one row action: put the automatic figures back.
+ * D COUNT is worked out (Case out − Case in) and never typed. Where a figure came from is
+ * in its cell's tooltip, and one typed over the automatic figure is tinted. The slim last
+ * column carries the one row action, as on the other sheets: put the automatic figures back.
  */
 export default function PnlSheet({
   rows, today, onChanged,
@@ -42,21 +43,21 @@ export default function PnlSheet({
     <div className="overflow-x-auto">
       <table className={cx(tableCls, 'min-w-2xl')}>
         <colgroup>
+          <col style={{ width: '20%' }} />
+          <col style={{ width: '19%' }} />
           <col style={{ width: '19%' }} />
           <col style={{ width: '15%' }} />
-          <col style={{ width: '15%' }} />
-          <col style={{ width: '13%' }} />
-          <col style={{ width: '19%' }} />
-          <col style={{ width: '19%' }} />
+          <col style={{ width: '21%' }} />
+          <col style={{ width: '6%' }} />
         </colgroup>
         <thead>
           <tr className={theadCls}>
             <th className={headCls}>Date</th>
-            <th className={headCls} title={'Leads the traffic sources sent that day — their final count on AHT Daily Billing ("Case in" on the Excel sheet)'}>Traffic source leads</th>
-            <th className={headCls} title={'Leads billed to clients that day — their final count on AHT Daily Billing ("Case out" on the Excel sheet)'}>Client leads</th>
-            <th className={headCls} title={'Client leads − Traffic source leads ("D count" on the Excel sheet)'}>Difference</th>
-            <th className={headCls} title={'The day\'s profit: client billing − traffic source cost ("PPM" on the Excel sheet)'}>Profit</th>
-            <th className={headCls}>Source</th>
+            <th className={headCls} title="Leads the traffic sources sent that day — their final count on AHT Daily Billing">Case In</th>
+            <th className={headCls} title="Leads billed to clients that day — their final count on AHT Daily Billing">Case Out</th>
+            <th className={headCls} title="The difference: Case out − Case in">D Count</th>
+            <th className={headCls} title="The day's profit: client billing − traffic source cost">PPM</th>
+            <th className={headCls} aria-label="actions" />
           </tr>
         </thead>
         <tbody>
@@ -71,7 +72,7 @@ export default function PnlSheet({
             <td className={cx(headCls, 'tabular-nums')}>{num(totals.caseOut)}</td>
             <td className={cx(headCls, 'tabular-nums')}>{num(totals.dCount)}</td>
             <td className={cx(headCls, 'tabular-nums')}>{money2(totals.ppm)}</td>
-            <td className={headCls}>{totals.days} {totals.days === 1 ? 'day' : 'days'}</td>
+            <td className={headCls} />
           </tr>
         </tfoot>
       </table>
@@ -85,9 +86,9 @@ const draftOf = (row: PnlRow): Draft =>
   Object.fromEntries(PNL_FIELDS.map((f) => [f, cellText(f, row.cells[f].value)])) as Draft
 
 const INVALID: Record<PnlField, string> = {
-  case_in: 'Enter the traffic source leads as a whole number, e.g. 1995.',
-  case_out: 'Enter the client leads as a whole number, e.g. 2171.',
-  ppm: 'Enter the profit as an amount, e.g. 14991 or -476.50.',
+  case_in: 'Enter Case In as a whole number, e.g. 1995.',
+  case_out: 'Enter Case Out as a whole number, e.g. 2171.',
+  ppm: 'Enter the PPM as an amount, e.g. 14991 or -476.50.',
 }
 
 /**
@@ -159,7 +160,7 @@ function Row({ row, isToday, onChanged }: { row: PnlRow; isToday: boolean; onCha
     await send(Object.fromEntries(typedFields.map((f) => [f, null])))
   }
 
-  // What the Difference would read with the cells as they stand, so it follows the typing.
+  // What the D Count would read with the cells as they stand, so it follows the typing.
   const typedIn = parseField('case_in', draft.case_in)
   const typedOut = parseField('case_out', draft.case_out)
   const dCount = typeof typedIn === 'number' && typeof typedOut === 'number' ? typedOut - typedIn : null
@@ -208,16 +209,15 @@ function Row({ row, isToday, onChanged }: { row: PnlRow; isToday: boolean; onCha
         {dCount !== null ? num(dCount) : quiet ? null : <span className="text-slate-600">—</span>}
       </td>
       {figure('ppm')}
-      <td className={cellCls}>
-        <div className="flex items-center justify-between gap-1.5">
-          <SourceTag row={row} />
+      <td className="p-0">
+        <div className="flex items-center justify-center">
           {typedFields.length > 0 && (
             <button
               type="button"
               onClick={revert}
               title={hasAuto ? 'Put back the AHT Daily Billing figures' : 'Clear what was typed for this day'}
               aria-label={hasAuto ? `Put back the AHT Daily Billing figures for ${dayLabel(row.day)}` : `Clear what was typed for ${dayLabel(row.day)}`}
-              className={cx(removeBtnCls, 'shrink-0')}
+              className={removeBtnCls}
             >
               <RevertIcon />
             </button>
@@ -226,19 +226,6 @@ function Row({ row, isToday, onChanged }: { row: PnlRow; isToday: boolean; onCha
       </td>
     </tr>
   )
-}
-
-/** Where the day's figures came from, in a word. */
-function SourceTag({ row }: { row: PnlRow }) {
-  const tags = {
-    empty: { cls: 'text-slate-600', title: 'Nothing recorded for this day yet' },
-    auto: { cls: 'text-blue-300', title: 'Worked out from the AHT Daily Billing records' },
-    typed: { cls: 'text-slate-300', title: 'Typed in by hand' },
-    corrected: { cls: 'text-amber-300', title: 'A figure was typed over the one from AHT Daily Billing' },
-  } as const
-  const tag = tags[row.source]
-  const label = row.source === 'empty' && row.weekend ? '' : PNL_SOURCE_LABELS[row.source]
-  return <span title={tag.title} className={cx('truncate text-[11px] font-medium', tag.cls)}>{label}</span>
 }
 
 /**

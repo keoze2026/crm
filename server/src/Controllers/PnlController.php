@@ -26,9 +26,9 @@ use PDO;
  *   manual  what somebody typed (pnl_days), figure by figure — a null figure was not typed.
  *           null when nothing was typed for the day.
  *
- * The field names are the team's own shorthand from their Excel sheet (Case in, Case out,
- * PPM). The page heads the columns Traffic source leads, Client leads and Profit, and works
- * out a fourth, Difference (case_out − case_in), which is never stored.
+ * The field names are the team's own headings from their Excel sheet (Case In, Case Out,
+ * PPM), and the page heads its columns the same way. It works out a fourth, D Count
+ * (case_out − case_in), which is never stored.
  */
 final class PnlController
 {
@@ -36,7 +36,7 @@ final class PnlController
     private const FIELDS = ['case_in', 'case_out', 'ppm'];
 
     /** What the page calls each figure, for the messages it shows. */
-    private const LABELS = ['case_in' => 'Traffic source leads', 'case_out' => 'Client leads', 'ppm' => 'Profit'];
+    private const LABELS = ['case_in' => 'Case In', 'case_out' => 'Case Out', 'ppm' => 'PPM'];
 
     /** A count far above any real day, and well inside INTEGER. */
     private const MAX_COUNT = 100000000;

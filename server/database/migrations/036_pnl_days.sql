@@ -1,8 +1,7 @@
 -- 036_pnl_days.sql
 -- The P&L Sheet page: the month's profit and loss, one line per day.
 --
---   DATE · CASE IN · CASE OUT · D COUNT · PPM          (the team's Excel sheet)
---   DATE · TRAFFIC SOURCE LEADS · CLIENT LEADS · DIFFERENCE · PROFIT   (the page)
+--   DATE · CASE IN · CASE OUT · D COUNT · PPM
 --
 -- CASE IN is the traffic sources' final count for the day, CASE OUT the clients' final
 -- count, D COUNT the difference (never stored) and PPM the day's profit. The page works

@@ -35,10 +35,10 @@ The difference between the two is the **gross margin**.
   rejected calls, rent values, payout expenses) with an auto-or-override Total
   Amount and per-provider charts.
 - **P&L Sheet** — the month's profit and loss, a line per day, weekends included:
-  **Traffic source leads** (the traffic sources' final count — "Case in" on the team's
-  Excel sheet, `case_in` in the API), **Client leads** (the clients' final count —
-  "Case out", `case_out`), **Difference** (derived — "D count") and **Profit** (the
-  day's profit — "PPM", `ppm`), with a TOTAL row. A day
+  **Case In** (leads the traffic sources sent — their final count, `case_in` in the
+  API), **Case Out** (leads billed to clients — their final count, `case_out`),
+  **D Count** (the difference, derived) and **PPM** (the day's profit, `ppm`), under
+  the headings of the team's Excel sheet and with a TOTAL row. A day
   that has AHT Daily Billing records fills itself in from them; a day without (the
   months before the records were kept) is typed by hand, and any automatic figure can
   be typed over — emptying the cell puts it back. **PDF** downloads the sheet for any

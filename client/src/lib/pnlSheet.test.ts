@@ -73,13 +73,13 @@ describe('pnlRows', () => {
     expect(rows.map((r) => r.day)).toEqual(monthDays('2026-11'))
   })
 
-  it('works out the Difference as Client leads − Traffic source leads', () => {
+  it('works out the D Count as Case out − Case in', () => {
     expect(row('2026-11-02').dCount).toBe(176)
     expect(row('2026-11-24').dCount).toBe(173)
     expect(row('2026-11-25').dCount).toBe(100)
   })
 
-  it('leaves the Difference blank until both counts are known', () => {
+  it('leaves the D Count blank until both counts are known', () => {
     expect(row('2026-11-26').dCount).toBeNull()
     expect(row('2026-11-03').dCount).toBeNull()
   })

@@ -1,16 +1,16 @@
 /**
  * The P&L Sheet: the month's profit and loss, a line per day —
  *
- *   DATE · TRAFFIC SOURCE LEADS · CLIENT LEADS · DIFFERENCE · PROFIT
+ *   DATE · CASE IN · CASE OUT · D COUNT · PPM
  *
- * The columns carry the app's own words. The team's Excel sheet, which this replaces, and
- * the stored field names use the team's shorthand for the same four figures:
+ * The columns and the stored field names carry the team's own headings, from the Excel
+ * sheet this replaces:
  *
- *   Traffic source leads  "Case in"   case_in   the traffic sources' final count for the day
- *   Client leads          "Case out"  case_out  the clients' final count for the day
- *   Difference            "D count"   —         Client leads − Traffic source leads
- *                                               (worked out here, never typed or stored)
- *   Profit                "PPM"       ppm       client billing − traffic source cost
+ *   Case In   case_in   leads the traffic sources sent — their final count for the day
+ *   Case Out  case_out  leads billed to clients — their final count for the day
+ *   D Count   —         the difference, Case out − Case in
+ *                       (worked out here, never typed or stored)
+ *   PPM       ppm       the day's profit: client billing − traffic source cost
  *
  * Every figure has two possible origins. The server works one out from the AHT Daily
  * Billing records wherever a day has any (`auto`), and holds whatever somebody typed
@@ -28,7 +28,7 @@ export type PnlField = keyof PnlFigures
 export const PNL_FIELDS: PnlField[] = ['case_in', 'case_out', 'ppm']
 
 /** What the sheet calls each figure. */
-export const PNL_LABELS: Record<PnlField, string> = { case_in: 'Traffic source leads', case_out: 'Client leads', ppm: 'Profit' }
+export const PNL_LABELS: Record<PnlField, string> = { case_in: 'Case In', case_out: 'Case Out', ppm: 'PPM' }
 
 const cents = (n: number) => Math.round(n * 100) / 100
 
@@ -44,7 +44,7 @@ export interface PnlCell {
   overrides: boolean
 }
 
-/** Where a day's figures come from, for the sheet's Source column. */
+/** Where a day's figures come from. */
 export type PnlSource = 'empty' | 'auto' | 'typed' | 'corrected'
 
 export interface PnlRow {
@@ -53,7 +53,7 @@ export interface PnlRow {
   /** Saturday or Sunday. */
   weekend: boolean
   cells: Record<PnlField, PnlCell>
-  /** Difference: Client leads − Traffic source leads; null until both are known. */
+  /** D Count: Case out − Case in; null until both are known. */
   dCount: number | null
   source: PnlSource
 }
@@ -131,15 +131,10 @@ export function pnlRangeRows(from: string, to: string, records: PnlDayRecord[]):
     .filter((r) => r.day >= from && r.day <= to && r.source !== 'empty')
 }
 
-/** What the Source column reads for a row. */
-export const PNL_SOURCE_LABELS: Record<PnlSource, string> = {
-  empty: '—', auto: 'AHT billing', typed: 'Typed', corrected: 'Typed over',
-}
-
 export interface PnlTotals {
   caseIn: number
   caseOut: number
-  /** The rows' Differences added up: Client leads − Traffic source leads over the days that have both. */
+  /** The rows' D Counts added up: Case out − Case in over the days that have both. */
   dCount: number
   ppm: number
   /** Days with any figure. */
