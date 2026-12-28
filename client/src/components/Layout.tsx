@@ -28,6 +28,7 @@ const NAV: NavItem[] = [
   // Hidden for now, with its route in main.tsx: profit and loss day by day, gated like the
   // Dashboard, whose analytics it reads.
   // { to: '/pnl-calendar', label: 'P&L Calendar', perm: 'dashboard', row: 1 },
+  { to: '/pnl', label: 'P&L Sheet', perm: 'pnl', row: 1 },
   { to: '/buyers', label: 'Buyers', perm: 'buyers', row: 1 },
   { to: '/vendors', label: 'Traffic Source', perm: 'vendors', row: 1 },
   { to: '/portal-expenses', label: 'Portal Expenses', perm: 'portal-expenses', row: 1 },

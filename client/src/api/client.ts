@@ -38,6 +38,9 @@ import type {
   StaffSalaryHold,
   Incentive,
   IncentiveStatus,
+  PnlDayRecord,
+  PnlMonth,
+  PnlTyped,
   QueueAssignment,
   QueueBoard,
   QueueCode,
@@ -421,6 +424,13 @@ export const api = {
   /** Give `to` the people and amounts `from` has, every one Pending. Answers `to`'s rows. */
   copyIncentives: (from: string, to: string) =>
     request<Incentive[]>('/incentives/copy', { method: 'POST', body: JSON.stringify({ from, to }) }),
+
+  // P&L Sheet — the month day by day. Only the figures sent change; null clears what was
+  // typed, so the day goes back to the figure worked out from AHT Daily Billing.
+  pnl: (month: string) =>
+    request<PnlMonth>(`/pnl${qs({ month })}`),
+  savePnlDay: (day: string, data: Partial<PnlTyped>) =>
+    request<PnlDayRecord>(`/pnl/${day}`, { method: 'PUT', body: JSON.stringify(data) }),
 
   // Queues — the per-person records. `day` (YYYY-MM-DD) narrows to the records keyed in
   // on one day; omit it for the whole sheet.

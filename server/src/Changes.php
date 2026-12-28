@@ -30,6 +30,8 @@ final class Changes
         'portal-expenses'    => 'calls',
         'vendors'            => 'calls',
         'vendor-payments'    => 'calls',
+        // The P&L Sheet is worked out from the records, so it moves with them.
+        'pnl'                => 'calls',
         // The roster and the Staff page's sheets.
         'staff'              => 'staff',
         'departments'        => 'staff',

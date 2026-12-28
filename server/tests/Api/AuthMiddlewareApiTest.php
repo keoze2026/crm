@@ -139,6 +139,14 @@ final class AuthMiddlewareApiTest extends ApiTestCase
             'staff → incentives'           => [['staff'], '/incentives?month=2026-09', false],
             'reviews → incentives'         => [['reviews'], '/incentives?month=2026-09', false],
 
+            // The P&L Sheet shows the daily profit: only its own page opens it, and it is not
+            // one of the pages a new user starts with.
+            'pnl → pnl'                    => [['pnl'], '/pnl?month=2026-09', true],
+            'default → pnl'                => [null, '/pnl?month=2026-09', false],
+            'dashboard → pnl'              => [['dashboard'], '/pnl?month=2026-09', false],
+            'campaigns → pnl'              => [['campaigns'], '/pnl?month=2026-09', false],
+            'pnl → analytics'              => [['pnl'], '/analytics/summary', false],
+
             'staff → staff'                => [['staff'], '/staff', true],
             'staff → departments'          => [['staff'], '/departments', true],
             'staff → staff-attendance'     => [['staff'], '/staff-attendance', true],
@@ -193,7 +201,8 @@ final class AuthMiddlewareApiTest extends ApiTestCase
         $paths = ['/audit-logs', '/admin/users', '/admin/access-presets', '/queues', '/queue-codes',
             '/review-departments', '/review-entries', '/top-performer', '/annual-reviews', '/staff',
             '/departments', '/staff-attendance', '/staff-leaves', '/staff-salaries', '/staff-salary-holds',
-            '/analytics/summary', '/vendors', '/portal-expenses', '/attendance/roster', '/incentives?month=2026-09'];
+            '/analytics/summary', '/vendors', '/portal-expenses', '/attendance/roster', '/incentives?month=2026-09',
+            '/pnl?month=2026-09'];
         return array_combine($paths, array_map(static fn ($p) => [$p], $paths));
     }
 
@@ -214,6 +223,7 @@ final class AuthMiddlewareApiTest extends ApiTestCase
         $this->assertForbidden('/admin/users/{id}/reset-totp', $this->post("/admin/users/{$target['id']}/reset-totp", [], true));
         $this->assertForbidden('/admin/users/{id}', $this->delete("/admin/users/{$target['id']}", true));
         $this->assertForbidden('/queues', $this->post('/queues', [], true));
+        $this->assertForbidden('/pnl/{day}', $this->put('/pnl/2026-09-01', ['case_in' => 1], true));
         $this->assertNotNull(self::userRow((int) $target['id']));
         $this->assertNotNull(self::userRow((int) $target['id'])['totp_confirmed_at']);
         $this->assertSame([], self::auditRows('user.reset_totp'));

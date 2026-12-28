@@ -17,6 +17,7 @@ use App\Controllers\BuyerController;
 use App\Controllers\CampaignController;
 use App\Controllers\DestinationController;
 use App\Controllers\IncentiveController;
+use App\Controllers\PnlController;
 use App\Controllers\PortalExpenseController;
 use App\Controllers\QueueController;
 use App\Controllers\RecordController;
@@ -109,6 +110,12 @@ $router->get('/portal-expenses',         fn () => $portalExpenses->index());
 $router->post('/portal-expenses',        fn () => $portalExpenses->store());
 $router->put('/portal-expenses/{id}',    fn ($p) => $portalExpenses->update($p));
 $router->delete('/portal-expenses/{id}', fn ($p) => $portalExpenses->destroy($p));
+
+// P&L Sheet — the month day by day: figures worked out from the call records, and what
+// was typed for a day that has none (or typed over the automatic figure).
+$pnl = new PnlController();
+$router->get('/pnl',       fn () => $pnl->index());
+$router->put('/pnl/{day}', fn ($p) => $pnl->update($p));
 
 // Queues — the per-person records plus the two catalogues the page picks from
 $queues = new QueueController();

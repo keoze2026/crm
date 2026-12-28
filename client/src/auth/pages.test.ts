@@ -30,7 +30,7 @@ describe('PAGES', () => {
 
   it('keeps the documented Users-editor order', () => {
     expect(PAGES.map((p) => p.key)).toEqual([
-      'dashboard', 'buyers', 'campaigns', 'vendors', 'portal-expenses', 'queues', 'reviews',
+      'dashboard', 'buyers', 'campaigns', 'vendors', 'portal-expenses', 'pnl', 'queues', 'reviews',
       'staff', 'attendance', 'incentives', 'users', 'logs', 'complete-report',
     ])
   })

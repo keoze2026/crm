@@ -254,6 +254,7 @@ const cxRow = (open: boolean) =>
 const ENTITY_NOUN: Record<string, string> = {
   'vendor-payment': 'vendor payment',
   'portal-expense': 'portal expense',
+  'pnl-day': 'P&L sheet day',
   'queue-assignment': 'queue record',
   'queue-code': 'queue code',
   'staff-member': 'staff member',

@@ -1,0 +1,301 @@
+import { describe, expect, it } from 'vitest'
+import type { PnlDayRecord } from '../types'
+import {
+  cellChange, cellText, dayLabel, isWeekend, monthDays, monthsInRange, parseCount, parsePpm,
+  pnlCell, pnlRangeRows, pnlRows, pnlTotals, weekdayLabel,
+} from './pnlSheet'
+
+const auto = (case_in: number, case_out: number, ppm: number) => ({ case_in, case_out, ppm })
+const typed = (case_in: number | null, case_out: number | null, ppm: number | null) => ({ case_in, case_out, ppm })
+
+describe('monthDays, isWeekend and the labels', () => {
+  it('lists every day of the month, leap years included', () => {
+    expect(monthDays('2026-11')).toHaveLength(30)
+    expect(monthDays('2026-11')[0]).toBe('2026-11-01')
+    expect(monthDays('2026-12').at(-1)).toBe('2026-12-31')
+    expect(monthDays('2026-02')).toHaveLength(28)
+    expect(monthDays('2028-02')).toHaveLength(29)
+  })
+
+  it('knows Saturday and Sunday', () => {
+    expect(isWeekend('2026-11-01')).toBe(true) // Sunday
+    expect(isWeekend('2026-11-02')).toBe(false) // Monday
+    expect(isWeekend('2026-11-06')).toBe(false) // Friday
+    expect(isWeekend('2026-11-07')).toBe(true) // Saturday
+  })
+
+  it("writes a day the way the team's sheet does", () => {
+    expect(dayLabel('2026-11-02')).toBe('02-Nov-26')
+    expect(dayLabel('2026-07-31')).toBe('31-Jul-26')
+    expect(weekdayLabel('2026-11-02')).toBe('Mon')
+    expect(weekdayLabel('2026-11-28')).toBe('Sat')
+  })
+})
+
+describe('pnlCell', () => {
+  it('shows the automatic figure when nothing was typed', () => {
+    expect(pnlCell('case_in', auto(1144, 1261, 12427.5), null)).toEqual({ value: 1144, auto: 1144, typed: false, overrides: false })
+  })
+
+  it('shows the typed figure in place of the automatic one', () => {
+    expect(pnlCell('case_in', auto(1144, 1261, 12427.5), typed(1031, null, null))).toEqual({ value: 1031, auto: 1144, typed: true, overrides: true })
+    // The figures not typed stay automatic.
+    expect(pnlCell('case_out', auto(1144, 1261, 12427.5), typed(1031, null, null))).toEqual({ value: 1261, auto: 1261, typed: false, overrides: false })
+  })
+
+  it('does not call a typed figure a correction when it equals the automatic one, or there is none', () => {
+    expect(pnlCell('ppm', auto(1, 2, 300), typed(null, null, 300)).overrides).toBe(false)
+    expect(pnlCell('ppm', null, typed(null, null, 14991))).toEqual({ value: 14991, auto: null, typed: true, overrides: false })
+  })
+
+  it('keeps a typed zero and a typed loss', () => {
+    expect(pnlCell('case_in', auto(5, 6, 7), typed(0, null, null)).value).toBe(0)
+    expect(pnlCell('ppm', auto(5, 6, 7), typed(null, null, -476.5)).value).toBe(-476.5)
+  })
+
+  it('is empty with neither', () => {
+    expect(pnlCell('ppm', null, null)).toEqual({ value: null, auto: null, typed: false, overrides: false })
+  })
+})
+
+describe('pnlRows', () => {
+  const records: PnlDayRecord[] = [
+    { day: '2026-11-02', auto: null, manual: typed(1995, 2171, 14991) },
+    { day: '2026-11-24', auto: auto(1144, 1261, 12427.5), manual: typed(1031, 1204, 14276) },
+    { day: '2026-11-25', auto: auto(900, 1000, 5000), manual: null },
+    { day: '2026-11-26', auto: null, manual: typed(null, 700, null) },
+  ]
+  const rows = pnlRows('2026-11', records)
+  const row = (day: string) => rows.find((r) => r.day === day)!
+
+  it('has a row for every day of the month', () => {
+    expect(rows).toHaveLength(30)
+    expect(rows.map((r) => r.day)).toEqual(monthDays('2026-11'))
+  })
+
+  it('works out the Difference as Client leads − Traffic source leads', () => {
+    expect(row('2026-11-02').dCount).toBe(176)
+    expect(row('2026-11-24').dCount).toBe(173)
+    expect(row('2026-11-25').dCount).toBe(100)
+  })
+
+  it('leaves the Difference blank until both counts are known', () => {
+    expect(row('2026-11-26').dCount).toBeNull()
+    expect(row('2026-11-03').dCount).toBeNull()
+  })
+
+  it('names where each day came from', () => {
+    expect(row('2026-11-02').source).toBe('typed')
+    expect(row('2026-11-24').source).toBe('corrected')
+    expect(row('2026-11-25').source).toBe('auto')
+    expect(row('2026-11-26').source).toBe('typed')
+    expect(row('2026-11-03').source).toBe('empty')
+  })
+
+  it('ignores a record from another month', () => {
+    const other = pnlRows('2026-12', records)
+    expect(other).toHaveLength(31)
+    expect(other.every((r) => r.source === 'empty')).toBe(true)
+  })
+})
+
+describe('weekends', () => {
+  // November 2026 has nine weekend days; the 28th (a Saturday) was worked.
+  const rows = pnlRows('2026-11', [{ day: '2026-11-28', auto: null, manual: typed(10, 12, 100) }])
+
+  it('are listed like every other day, with or without figures', () => {
+    expect(rows.filter((r) => r.weekend).map((r) => r.day)).toEqual([
+      '2026-11-01', '2026-11-07', '2026-11-08', '2026-11-14', '2026-11-15', '2026-11-21', '2026-11-22', '2026-11-28', '2026-11-29',
+    ])
+  })
+
+  it('count towards the totals', () => {
+    expect(pnlTotals(rows)).toEqual({ caseIn: 10, caseOut: 12, dCount: 2, ppm: 100, days: 1 })
+  })
+})
+
+describe('monthsInRange', () => {
+  it('lists every month a period touches', () => {
+    expect(monthsInRange('2026-11-02', '2026-11-24')).toEqual(['2026-11'])
+    expect(monthsInRange('2026-07-01', '2026-11-30')).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'])
+    expect(monthsInRange('2026-11-30', '2026-12-01')).toEqual(['2026-11', '2026-12'])
+  })
+
+  it('runs over a year end', () => {
+    expect(monthsInRange('2026-11-15', '2027-02-03')).toEqual(['2026-11', '2026-12', '2027-01', '2027-02'])
+  })
+
+  it('is one month for a single day and nothing for a period that runs backwards', () => {
+    expect(monthsInRange('2026-12-28', '2026-12-28')).toEqual(['2026-12'])
+    expect(monthsInRange('2026-12-28', '2026-11-01')).toEqual([])
+  })
+})
+
+describe('pnlRangeRows', () => {
+  const records: PnlDayRecord[] = [
+    { day: '2026-10-30', auto: null, manual: typed(100, 110, 500) },
+    { day: '2026-11-02', auto: null, manual: typed(1995, 2171, 14991) },
+    { day: '2026-11-24', auto: auto(1144, 1261, 12427.5), manual: typed(1031, 1204, 14276) },
+    { day: '2026-12-01', auto: auto(900, 1000, 5000), manual: null },
+    { day: '2026-12-15', auto: auto(10, 12, 100), manual: null },
+  ]
+
+  it('lists only the days with figures, in order, across months', () => {
+    expect(pnlRangeRows('2026-10-01', '2026-12-31', records).map((r) => r.day)).toEqual([
+      '2026-10-30', '2026-11-02', '2026-11-24', '2026-12-01', '2026-12-15',
+    ])
+  })
+
+  it('keeps to the days picked, both ends included', () => {
+    expect(pnlRangeRows('2026-11-02', '2026-12-01', records).map((r) => r.day)).toEqual(['2026-11-02', '2026-11-24', '2026-12-01'])
+    expect(pnlRangeRows('2026-11-03', '2026-11-23', records)).toEqual([])
+    expect(pnlRangeRows('2026-11-24', '2026-11-24', records).map((r) => r.day)).toEqual(['2026-11-24'])
+  })
+
+  it('prints the figure the sheet shows, typed over the automatic one', () => {
+    const [row] = pnlRangeRows('2026-11-24', '2026-11-24', records)
+    expect(row.cells.case_in.value).toBe(1031)
+    expect(row.dCount).toBe(173)
+    expect(row.source).toBe('corrected')
+  })
+
+  it('totals the period', () => {
+    expect(pnlTotals(pnlRangeRows('2026-11-01', '2026-11-30', records))).toEqual({ caseIn: 3026, caseOut: 3375, dCount: 349, ppm: 29267, days: 2 })
+  })
+})
+
+describe('pnlTotals', () => {
+  it("adds up to the team's November sheet", () => {
+    // The 17 days of the Excel sheet the page was built from: Case in, Case out, PPM.
+    const sheet: [string, number, number, number][] = [
+      ['02', 1995, 2171, 14991], ['03', 1838, 2146, 22090], ['04', 1593, 1822, 18248], ['05', 1875, 2136, 19866],
+      ['06', 1386, 1595, 15224], ['09', 1066, 1129, 3905], ['10', 1443, 1685, 18267], ['11', 63, 68, 476],
+      ['12', 1717, 1931, 16331], ['13', 1492, 1656, 14944], ['16', 1286, 1420, 12678], ['17', 1315, 1502, 15531],
+      ['18', 1271, 1499, 17152], ['19', 1663, 1945, 21525], ['20', 1798, 2084, 21284], ['23', 1243, 1450, 16272],
+      ['24', 1031, 1204, 14276],
+    ]
+    const rows = pnlRows('2026-11', sheet.map(([d, i, o, p]) => ({ day: `2026-11-${d}`, auto: null, manual: typed(i, o, p) })))
+    expect(pnlTotals(rows)).toEqual({ caseIn: 24075, caseOut: 27443, dCount: 3368, ppm: 263060, days: 17 })
+  })
+
+  it('rounds the profit to the cent once, and takes losses off', () => {
+    const rows = pnlRows('2026-07', [
+      { day: '2026-07-01', auto: null, manual: typed(null, null, 0.1) },
+      { day: '2026-07-02', auto: null, manual: typed(null, null, 0.2) },
+      { day: '2026-07-03', auto: auto(10, 8, -50.25), manual: null },
+    ])
+    const t = pnlTotals(rows)
+    expect(t.ppm).toBe(-49.95)
+    expect(t.dCount).toBe(-2)
+    expect(t.days).toBe(3)
+  })
+
+  it('is all zeros for an empty month', () => {
+    expect(pnlTotals(pnlRows('2026-07', []))).toEqual({ caseIn: 0, caseOut: 0, dCount: 0, ppm: 0, days: 0 })
+  })
+})
+
+describe('parseCount and parsePpm', () => {
+  it('reads a count, with or without thousands commas', () => {
+    expect(parseCount('1995')).toBe(1995)
+    expect(parseCount(' 1,995 ')).toBe(1995)
+    expect(parseCount('0')).toBe(0)
+  })
+
+  it('reads blank as nothing typed and refuses everything else', () => {
+    expect(parseCount('')).toBeNull()
+    expect(parseCount('   ')).toBeNull()
+    expect(parseCount('12.5')).toBeUndefined()
+    expect(parseCount('-3')).toBeUndefined()
+    expect(parseCount('abc')).toBeUndefined()
+    expect(parseCount('1234567890')).toBeUndefined()
+  })
+
+  it('reads an amount as the sheet writes it', () => {
+    expect(parsePpm('14991')).toBe(14991)
+    expect(parsePpm('$14,991.00')).toBe(14991)
+    expect(parsePpm('476.5')).toBe(476.5)
+    expect(parsePpm('.5')).toBe(0.5)
+    expect(parsePpm('12.')).toBe(12)
+    expect(parsePpm('10.006')).toBe(10.01)
+  })
+
+  it('reads a loss, typed with either minus sign', () => {
+    expect(parsePpm('-476.50')).toBe(-476.5)
+    expect(parsePpm('−476.50')).toBe(-476.5)
+    expect(parsePpm('-$1,220.50')).toBe(-1220.5)
+  })
+
+  it('reads blank as nothing typed and refuses everything else', () => {
+    expect(parsePpm('')).toBeNull()
+    expect(parsePpm('$')).toBeNull()
+    expect(parsePpm('-')).toBeUndefined()
+    expect(parsePpm('1.2.3')).toBeUndefined()
+    expect(parsePpm('12-')).toBeUndefined()
+    expect(parsePpm('abc')).toBeUndefined()
+  })
+})
+
+describe('cellText', () => {
+  it("writes a figure the way the team's sheet does", () => {
+    expect(cellText('case_in', 1995)).toBe('1,995')
+    expect(cellText('case_in', 63)).toBe('63')
+    expect(cellText('ppm', 14991)).toBe('$14,991.00')
+    expect(cellText('ppm', -476.5)).toBe('-$476.50')
+    expect(cellText('ppm', 0)).toBe('$0.00')
+    expect(cellText('case_out', null)).toBe('')
+  })
+
+  it('writes nothing a cell would read back as a different figure', () => {
+    for (const n of [0, 5, 1995, 1234567]) expect(parseCount(cellText('case_in', n))).toBe(n)
+    for (const n of [0, 0.5, 14991, -476.5, 263060, -1220.55]) expect(parsePpm(cellText('ppm', n))).toBe(n)
+  })
+})
+
+describe('cellChange', () => {
+  const autoCell = pnlCell('case_in', auto(1144, 1261, 12427.5), null)
+  const corrected = pnlCell('case_in', auto(1144, 1261, 12427.5), typed(1031, null, null))
+  const handTyped = pnlCell('case_in', null, typed(1995, null, null))
+  const empty = pnlCell('case_in', null, null)
+
+  it('stores a figure typed into an empty or automatic cell', () => {
+    expect(cellChange('case_in', empty, '1995')).toBe(1995)
+    expect(cellChange('case_in', autoCell, '1,031')).toBe(1031)
+    expect(cellChange('case_in', handTyped, '2000')).toBe(2000)
+    expect(cellChange('case_in', empty, '0')).toBe(0)
+  })
+
+  it('changes nothing when the cell still reads what the sheet shows', () => {
+    expect(cellChange('case_in', autoCell, '1144')).toBe('none')
+    expect(cellChange('case_in', autoCell, '1,144')).toBe('none')
+    expect(cellChange('case_in', corrected, '1031')).toBe('none')
+    expect(cellChange('case_in', handTyped, '1995')).toBe('none')
+    expect(cellChange('case_in', empty, '')).toBe('none')
+  })
+
+  it('never stores an automatic figure as a typed one', () => {
+    // Emptying an automatic cell has nothing to clear; the figure simply comes back.
+    expect(cellChange('case_in', autoCell, '')).toBe('none')
+  })
+
+  it('clears what was typed when the cell is emptied', () => {
+    expect(cellChange('case_in', corrected, '')).toBe('clear')
+    expect(cellChange('case_in', handTyped, '  ')).toBe('clear')
+  })
+
+  it('clears a correction when the automatic figure is typed back in', () => {
+    expect(cellChange('case_in', corrected, '1144')).toBe('clear')
+  })
+
+  it('refuses what cannot be a figure', () => {
+    expect(cellChange('case_in', empty, '12.5')).toBe('invalid')
+    expect(cellChange('ppm', pnlCell('ppm', null, null), '1.2.3')).toBe('invalid')
+  })
+
+  it('stores a profit to the cent, losses included', () => {
+    const ppm = pnlCell('ppm', auto(1144, 1261, 12427.5), null)
+    expect(cellChange('ppm', ppm, '$14,276')).toBe(14276)
+    expect(cellChange('ppm', ppm, '12427.50')).toBe('none')
+    expect(cellChange('ppm', ppm, '-476.5')).toBe(-476.5)
+  })
+})

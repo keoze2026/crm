@@ -17,9 +17,13 @@ namespace App\Auth;
 final class Pages
 {
     /** Every gateable page key. */
-    public const ALL = ['dashboard', 'buyers', 'campaigns', 'vendors', 'portal-expenses', 'queues', 'reviews', 'staff', 'attendance', 'incentives', 'complete-report', 'users', 'logs'];
+    public const ALL = ['dashboard', 'buyers', 'campaigns', 'vendors', 'portal-expenses', 'pnl', 'queues', 'reviews', 'staff', 'attendance', 'incentives', 'complete-report', 'users', 'logs'];
 
-    /** Default pages a freshly created non-admin user can see (admin pages excluded). */
+    /**
+     * Default pages a freshly created non-admin user can see (admin pages excluded). The
+     * P&L Sheet ('pnl') is left out on purpose: it shows the daily profit, so an admin
+     * grants it to each person who should see it.
+     */
     public const DEFAULT_USER = ['dashboard', 'buyers', 'campaigns', 'vendors', 'portal-expenses', 'queues', 'reviews', 'staff', 'attendance', 'incentives', 'complete-report'];
 
     /** Keep only recognised page keys, in canonical order. */

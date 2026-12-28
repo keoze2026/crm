@@ -9,7 +9,7 @@ export interface PageDef {
 
 /**
  * Access-controlled pages, in the order the admin ticks them in the Users editor
- * (dashboard, buyers, campaigns, vendors, portal expenses, queues, review, staff,
+ * (dashboard, buyers, campaigns, vendors, portal expenses, P&L sheet, queues, review, staff,
  * attendance, incentives, users, logs, complete report).
  */
 export const PAGES: PageDef[] = [
@@ -20,6 +20,8 @@ export const PAGES: PageDef[] = [
   { key: 'campaigns', label: 'Traffic Source Cost (AHT Daily Billing)', path: '/daily-billing' },
   { key: 'vendors', label: 'Traffic Source', path: '/vendors' },
   { key: 'portal-expenses', label: 'Portal Expenses', path: '/portal-expenses' },
+  // Shows every day's profit, so it is not in DEFAULT_USER_PAGES: an admin grants it.
+  { key: 'pnl', label: 'P&L Sheet', path: '/pnl' },
   { key: 'queues', label: 'Queues', path: '/queues' },
   { key: 'reviews', label: 'Review', path: '/review' },
   { key: 'staff', label: 'Staff Management', path: '/staff' },

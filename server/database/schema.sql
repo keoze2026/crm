@@ -315,3 +315,17 @@ CREATE TABLE IF NOT EXISTS top_performer_ticks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_top_performer_ticks_month ON top_performer_ticks (month);
+
+-- ─── P&L Sheet ───────────────────────────────────────────────────────────────────────────
+-- What somebody typed on the P&L Sheet: a day's figures where there are no billing records,
+-- or a figure typed over the automatic one. NULL = not typed, use the figure worked out
+-- from call_records. Standalone; kept indefinitely. See migrations/036_pnl_days.sql.
+
+CREATE TABLE IF NOT EXISTS pnl_days (
+    day        DATE           PRIMARY KEY,
+    case_in    INTEGER        CHECK (case_in  IS NULL OR case_in  >= 0),
+    case_out   INTEGER        CHECK (case_out IS NULL OR case_out >= 0),
+    ppm        NUMERIC(14, 2),
+    created_at TIMESTAMPTZ    NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ    NOT NULL DEFAULT now()
+);

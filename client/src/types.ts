@@ -704,6 +704,37 @@ export interface Incentive {
   updated_at: string
 }
 
+// ─── P&L Sheet (the month's profit and loss, a line per day) ───────────────────
+
+/** A day's three figures. */
+export interface PnlFigures {
+  /** The traffic sources' final count. */
+  case_in: number
+  /** The clients' final count. */
+  case_out: number
+  /** The day's profit in dollars; negative on a day that lost money. */
+  ppm: number
+}
+
+/** The figures somebody typed for a day; a null one was not typed. */
+export type PnlTyped = { [K in keyof PnlFigures]: number | null }
+
+/** One day of the P&L Sheet as the server holds it. Only days with a figure are sent. */
+export interface PnlDayRecord {
+  /** YYYY-MM-DD. */
+  day: string
+  /** Worked out from the AHT Daily Billing records; null on a day with no calls recorded. */
+  auto: PnlFigures | null
+  /** What was typed, shown in place of the automatic figure; null when nothing was. */
+  manual: PnlTyped | null
+}
+
+export interface PnlMonth {
+  /** YYYY-MM. */
+  month: string
+  days: PnlDayRecord[]
+}
+
 // ─── Queues (per-person queue records + the queue catalogue) ───────────────────
 
 /** A queue in the Queues catalogue the page ticks. */

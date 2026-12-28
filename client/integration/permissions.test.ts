@@ -56,13 +56,14 @@ const PROBES: Probe[] = [
   { name: 'GET /vendors', call: () => api.vendors(), required: ['vendors'] },
   { name: 'GET /portal-expenses', call: () => api.portalExpenses('2026-08'), required: ['portal-expenses'] },
   { name: 'GET /incentives', call: () => api.incentives('2026-08'), required: ['incentives'] },
+  { name: 'GET /pnl', call: () => api.pnl('2026-08'), required: ['pnl'] },
   { name: 'GET /buyers', call: () => api.buyers(), required: ['buyers'], always: true },
   { name: 'GET /campaigns', call: () => api.campaigns(), required: ['campaigns'], always: true },
   { name: 'GET /records', call: () => api.records({}), required: [], always: true },
 ]
 
 /** The server's gated first path segments (AuthMiddleware::GATED_SEGMENTS). */
-const GATED = /^GET \/(audit-logs|admin|queues|queue-codes|review-departments|review-entries|top-performer|annual-reviews|staff|departments|staff-attendance|staff-leaves|staff-salaries|staff-salary-holds|incentives)(\/|$)/
+const GATED = /^GET \/(audit-logs|admin|queues|queue-codes|review-departments|review-entries|top-performer|annual-reviews|staff|departments|staff-attendance|staff-leaves|staff-salaries|staff-salary-holds|incentives|pnl)(\/|$)/
 
 let server: Server
 beforeEach(() => {

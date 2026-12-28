@@ -29,6 +29,8 @@ const READ_AREAS: Record<string, string[]> = {
   'portal-expenses':    ['calls'],
   vendors:              ['calls'],
   'vendor-payments':    ['calls'],
+  // Worked out from the records, so it re-reads when a Daily Billing line is saved.
+  pnl:                  ['calls'],
   staff:                ['staff'],
   departments:          ['staff'],
   'staff-leaves':       ['staff'],

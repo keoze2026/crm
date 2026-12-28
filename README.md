@@ -34,6 +34,17 @@ The difference between the two is the **gross margin**.
 - **Portal Expenses** — monthly per-provider expense sheet (voice minutes,
   rejected calls, rent values, payout expenses) with an auto-or-override Total
   Amount and per-provider charts.
+- **P&L Sheet** — the month's profit and loss, a line per day, weekends included:
+  **Traffic source leads** (the traffic sources' final count — "Case in" on the team's
+  Excel sheet, `case_in` in the API), **Client leads** (the clients' final count —
+  "Case out", `case_out`), **Difference** (derived — "D count") and **Profit** (the
+  day's profit — "PPM", `ppm`), with a TOTAL row. A day
+  that has AHT Daily Billing records fills itself in from them; a day without (the
+  months before the records were kept) is typed by hand, and any automatic figure can
+  be typed over — emptying the cell puts it back. **PDF** downloads the sheet for any
+  period (the month on screen by default; several months print month by month with
+  subtotals). Its own page permission (`pnl`),
+  which is **not** in the default set: an admin grants it per user.
 - **Reports** — monthly breakdown, top buyers / campaigns / sources, and
   downloadable CSV reports.
 - **Attendance** — daily roster, per-member summaries and break-overage reports,
@@ -68,6 +79,7 @@ The difference between the two is the **gross margin**.
 | `campaigns`       | Media-buying campaigns that source calls (cost). e.g. `C-05`.     |
 | `call_records`    | One daily row: date, type, answered/missed/counted, rate.         |
 | `portal_expenses` | Monthly per-provider expenses (Portal Expenses page). Standalone. |
+| `pnl_days`        | Figures typed on the P&L Sheet, per day. NULL = use the automatic one. |
 | `vendors`         | Traffic-source metadata: manual vendors + opening advance.        |
 | `vendor_payments` | Dated per-vendor ledger rows (Vendors page). Standalone.          |
 | `staff`           | The one roster. Name, status, expected login/logout, bot account.  |
@@ -91,9 +103,11 @@ that has no records left, then System Logs (`audit_log`) entries older than the 
 cutoff. Run it with no argument: a number given to it (for example
 an old cron line that still says `40`) overrides the two-year default.
 
-`vendors` / `vendor_payments`, `portal_expenses` and all the Staff, Queues and
+`vendors` / `vendor_payments`, `portal_expenses`, `pnl_days` and all the Staff, Queues and
 Review tables are standalone reference tables (no `call_records` link), so the
-2-year cleanup never touches them — their data is kept indefinitely. The Vendors
+2-year cleanup never touches them — their data is kept indefinitely. On the P&L Sheet
+that means a **typed** figure stays for good, while an **automatic** one is worked out
+from `call_records` on every read and so goes when its records age out. The Vendors
 "Payments" figure is derived (`converted_calls × price`), not stored.
 
 **The check-in bot's tables** (`attendance_staff`, `attendance_days`,
@@ -247,6 +261,11 @@ POST   /api/records              PUT /api/records/{id}   DELETE /api/records/{id
 
 GET    /api/portal-expenses?month        POST /api/portal-expenses
 PUT    /api/portal-expenses/{id}         DELETE /api/portal-expenses/{id}
+
+GET    /api/pnl?month=YYYY-MM            # -> {month, days: [{day, auto, manual}]}; only days with a figure
+                                         #    auto = from call_records (null: no calls that day)
+                                         #    manual = what was typed, per figure (null: not typed)
+PUT    /api/pnl/{YYYY-MM-DD} {case_in?, case_out?, ppm?}   # type a figure; null clears it
 
 GET    /api/vendors                       # tab list: campaign sources ∪ manual vendors
 POST   /api/vendors {name}                # add a manual vendor

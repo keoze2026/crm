@@ -50,6 +50,7 @@ final class Audit
         'top-performer'      => 'top-performer',
         'annual-reviews'     => 'annual-review',
         'incentives'         => 'incentive',
+        'pnl'                => 'pnl-day',
     ];
 
     /** @var array{method:string,path:string,body:array<string,mixed>}|null */

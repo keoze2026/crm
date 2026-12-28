@@ -11,6 +11,7 @@ import Dashboard from './pages/Dashboard'
 import DailyBilling from './pages/DailyBilling'
 // Hidden for now (17 Dec 2026): the P&L Calendar page and its route are commented out.
 // import PnlCalendar from './pages/PnlCalendar'
+import Pnl from './pages/Pnl'
 import Buyers from './pages/Buyers'
 import Vendors from './pages/Vendors'
 import PortalExpenses from './pages/PortalExpenses'
@@ -50,6 +51,9 @@ const router = createBrowserRouter([
           // shares the Dashboard's permission (the server opens /analytics to dashboard and
           // complete-report). Uncomment this and its import to bring the page back.
           // { path: 'pnl-calendar', element: <RequirePage page="dashboard"><PnlCalendar /></RequirePage> },
+          // The P&L Sheet: the month day by day, from the billing records and from what is
+          // typed. Its own permission — it is not in the default set, an admin grants it.
+          { path: 'pnl', element: <RequirePage page="pnl"><Pnl /></RequirePage> },
           { path: 'buyers', element: <RequirePage page="buyers"><Buyers /></RequirePage> },
           { path: 'vendors', element: <RequirePage page="vendors"><Vendors /></RequirePage> },
           { path: 'portal-expenses', element: <RequirePage page="portal-expenses"><PortalExpenses /></RequirePage> },

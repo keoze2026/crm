@@ -70,6 +70,9 @@ final class AuthMiddleware
         'portal-expenses'    => ['portal-expenses'],
         'attendance'         => ['attendance'],
         'incentives'         => ['incentives'],
+        // The P&L Sheet shows every day's profit, so only its own page opens it — not the
+        // Dashboard's permission, and not the Daily Sheet's.
+        'pnl'                => ['pnl'],
     ];
 
     /**

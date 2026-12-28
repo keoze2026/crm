@@ -13,6 +13,7 @@ final class ChangesTest extends TestCase
     {
         $this->assertSame('calls', Changes::areaFor('/records/12'));
         $this->assertSame('calls', Changes::areaFor('/vendor-payments'));
+        $this->assertSame('calls', Changes::areaFor('/pnl/2026-11-02'));
         $this->assertSame('staff', Changes::areaFor('/staff-salary-holds/3'));
         $this->assertSame('attendance', Changes::areaFor('/staff-attendance/9'));
         $this->assertSame('queues', Changes::areaFor('/queue-codes'));
