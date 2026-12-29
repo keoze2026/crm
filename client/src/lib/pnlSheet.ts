@@ -163,6 +163,102 @@ export function yearToDate(today: string): { from: string; to: string } {
   return { from: `${today.slice(0, 4)}-01-01`, to: today }
 }
 
+// ── A span of months: a quarter, a half year, any from–to ─────────────────────
+
+/** A run of whole months, both ends "YYYY-MM" and included. */
+export interface MonthSpan { from: string; to: string }
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+/** "2026-03" → "March 2026". */
+export function monthName(month: string): string {
+  return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
+}
+
+/** "2026-05" → "Q2 2026": the calendar quarter a month falls in. */
+export function quarterName(month: string): string {
+  return `Q${Math.ceil(Number(month.slice(5, 7)) / 3)} ${month.slice(0, 4)}`
+}
+
+const addMonths = (month: string, n: number): string => {
+  const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 + n
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`
+}
+
+/** The span as days: the first of its first month through the last of its last. */
+export function spanPeriod(span: MonthSpan): { from: string; to: string } {
+  const last = monthDays(span.to)
+  return { from: `${span.from}-01`, to: last[last.length - 1] }
+}
+
+/** The quarter (1–4) or half (1–2) of a year as a span of months. */
+export function quarterSpan(year: number, quarter: number): MonthSpan {
+  return { from: addMonths(`${year}-01`, (quarter - 1) * 3), to: addMonths(`${year}-01`, quarter * 3 - 1) }
+}
+export function halfSpan(year: number, half: number): MonthSpan {
+  return { from: addMonths(`${year}-01`, (half - 1) * 6), to: addMonths(`${year}-01`, half * 6 - 1) }
+}
+
+/**
+ * What a span is called: "Q1 2026" and "H2 2026" for a calendar quarter or half, "2026"
+ * for the whole year, otherwise its months — "February – May 2026", or with both years
+ * when it runs over a year end.
+ */
+export function spanLabel(span: MonthSpan): string {
+  const year = span.from.slice(0, 4)
+  const first = Number(span.from.slice(5, 7))
+  const last = Number(span.to.slice(5, 7))
+  if (span.from === span.to) return monthName(span.from)
+  if (span.to.slice(0, 4) !== year) return `${monthName(span.from)} – ${monthName(span.to)}`
+  if (first === 1 && last === 12) return year
+  if (last - first === 5 && (first === 1 || first === 7)) return `H${first === 1 ? 1 : 2} ${year}`
+  if (last - first === 2 && first % 3 === 1) return quarterName(span.from)
+  return `${MONTH_NAMES[first - 1]} – ${monthName(span.to)}`
+}
+
+/** The span moved on (or back) by its own length: Q1 → Q2, H2 → next year's H1. */
+export function shiftSpan(span: MonthSpan, direction: number): MonthSpan {
+  const length = monthsInRange(`${span.from}-01`, `${span.to}-01`).length
+  return { from: addMonths(span.from, direction * length), to: addMonths(span.to, direction * length) }
+}
+
+/** One line of a combined period broken down: a month, or a quarter. */
+export interface PnlBreakdownLine {
+  label: string
+  totals: PnlTotals
+  /** A quarter's line sitting under its own months, as their subtotal. */
+  subtotal: boolean
+}
+
+/**
+ * A combined period broken down by quarter, by month, or both — the lines a printed copy
+ * lists above its TOTAL. With both, each quarter's months come first and the quarter closes
+ * them as a subtotal. Only months and quarters that have a figure are listed; with neither
+ * asked for there are no lines, and the period stays one combined line.
+ */
+export function pnlBreakdown(rows: PnlRow[], by: { quarter: boolean; month: boolean }): PnlBreakdownLine[] {
+  const lines: PnlBreakdownLine[] = []
+  if (!by.quarter && !by.month) return lines
+  const months = [...new Set(rows.map((r) => r.day.slice(0, 7)))]
+  const quarters = [...new Set(months.map(quarterName))]
+  for (const quarter of by.quarter ? quarters : [null]) {
+    const inQuarter = months.filter((m) => quarter === null || quarterName(m) === quarter)
+    if (by.month) {
+      for (const month of inQuarter) {
+        lines.push({ label: monthName(month), totals: pnlTotals(rows.filter((r) => r.day.startsWith(month))), subtotal: false })
+      }
+    }
+    if (quarter !== null) {
+      lines.push({
+        label: by.month ? `${quarter} total` : quarter,
+        totals: pnlTotals(rows.filter((r) => inQuarter.includes(r.day.slice(0, 7)))),
+        subtotal: by.month,
+      })
+    }
+  }
+  return lines
+}
+
 // ── What is typed into a cell ─────────────────────────────────────────────────
 
 const countFmt = new Intl.NumberFormat('en-US')

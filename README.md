@@ -43,9 +43,11 @@ The difference between the two is the **gross margin**.
   months before the records were kept) is typed by hand, and any automatic figure can
   be typed over — emptying the cell puts it back. **YTD** shows the year to date
   (1 January to today) as one combined line — each figure added up, no months or days
-  listed. **PDF** downloads what is on screen for any period: a month day by day
-  (several months print month by month with subtotals), or the year to date as its one
-  combined line. Its own page permission (`pnl`),
+  listed. The date button's **Range** tab does the same for any run of months: Q1–Q4,
+  H1, H2, or a first and last month (calendar quarters). **PDF** downloads what is on
+  screen for any period: a month day by day (several months print month by month with
+  subtotals), or a combined period as its one line, listed **by quarter** and/or **by
+  month** if those boxes are ticked. Its own page permission (`pnl`),
   which is **not** in the default set: an admin grants it per user.
 - **Reports** — monthly breakdown, top buyers / campaigns / sources, and
   downloadable CSV reports.

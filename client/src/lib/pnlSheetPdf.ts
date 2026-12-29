@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf'
 import autoTable, { type CellDef, type RowInput, type Styles } from 'jspdf-autotable'
 import { money2, num } from './format'
-import { dayLabel, pnlTotals, type PnlRow, type PnlTotals } from './pnlSheet'
+import { dayLabel, monthName, pnlBreakdown, pnlTotals, type PnlRow, type PnlTotals } from './pnlSheet'
 
 /**
  * The P&L Sheet as a printed page, for any period: the four totals as tiles, then the days
@@ -11,6 +11,7 @@ import { dayLabel, pnlTotals, type PnlRow, type PnlTotals } from './pnlSheet'
  *
  * `combined` prints the period on one line instead — the year to date as the page shows it:
  * the same tiles and columns, the figures added up over every day, no months or days listed.
+ * `breakdown` then lists the period's quarters, its months, or both above the TOTAL.
  *
  * In the same light report theme as the app's other PDFs (navy head, cyan body, white
  * gridlines). Days with nothing on them are left off; they add nothing to a total.
@@ -24,6 +25,8 @@ export interface PnlSheetPdfInput {
   rows: PnlRow[]
   /** Print the period as one combined line, not day by day. */
   combined?: boolean
+  /** With `combined`: also list the period by quarter and/or by month. */
+  breakdown?: { quarter: boolean; month: boolean }
 }
 
 const NAVY: [number, number, number] = [26, 54, 84]
@@ -49,8 +52,6 @@ const navyHead: Partial<Styles> = {
 }
 const right = { halign: 'right' as const }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const monthName = (month: string) => `${MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
 const days = (n: number) => `${num(n)} ${n === 1 ? 'day' : 'days'}`
 
 /** The period as the page's title line writes it: "02-Nov-26 to 24-Nov-26", or a single day. */
@@ -99,6 +100,17 @@ function totalsRow(label: string, t: PnlTotals, grand: boolean): RowInput {
   ]
 }
 
+/** A month or a quarter of a combined period as one printed line; a loss prints red. */
+function plainRow(label: string, t: PnlTotals): RowInput {
+  const figure = (value: number, text: (n: number) => string, extra: Partial<Styles> = {}): CellDef => ({
+    content: text(value), styles: { ...right, ...extra, ...(value < 0 ? { textColor: RED } : {}) },
+  })
+  return [
+    { content: label, styles: { fontStyle: 'bold' } },
+    figure(t.caseIn, num), figure(t.caseOut, num), figure(t.dCount, num), figure(t.ppm, money2, { fontStyle: 'bold' }),
+  ]
+}
+
 export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' })
   const pageW = doc.internal.pageSize.getWidth()
@@ -108,7 +120,9 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(...NAVY)
   doc.text('P&L Sheet', M, 44)
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED)
-  doc.text(input.combined ? 'Leads in and out, and the profit, combined for the period' : 'Daily leads in and out, and the profit', M, 58)
+  const by = input.combined && input.breakdown ? input.breakdown : { quarter: false, month: false }
+  const byText = by.quarter && by.month ? 'by quarter and month' : by.quarter ? 'by quarter' : by.month ? 'by month' : 'combined for the period'
+  doc.text(input.combined ? `Leads in and out, and the profit, ${byText}` : 'Daily leads in and out, and the profit', M, 58)
   doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK)
   doc.text(pnlPeriodLabel(input.from, input.to), pageW - M, 44, { align: 'right' })
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED)
@@ -143,7 +157,13 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
     body.push([{ content: 'No figures in this period.', colSpan: 5, styles: { halign: 'center', textColor: MUTED } }])
   }
   if (input.combined) {
-    if (input.rows.length > 0) body.push(totalsRow(pnlPeriodLabel(input.from, input.to), totals, false))
+    // One combined line — or, broken down, a line per quarter and/or month above the TOTAL.
+    const lines = pnlBreakdown(input.rows, by)
+    for (const line of lines) {
+      body.push(line.subtotal ? totalsRow(line.label, line.totals, false) : plainRow(line.label, line.totals))
+    }
+    if (lines.length > 0) body.push(totalsRow('TOTAL', totals, true))
+    else if (input.rows.length > 0) body.push(totalsRow(pnlPeriodLabel(input.from, input.to), totals, false))
   } else {
     body.push(totalsRow('TOTAL', totals, true))
   }

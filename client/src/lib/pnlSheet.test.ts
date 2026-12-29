@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { PnlDayRecord } from '../types'
 import {
   cellChange, cellText, dayLabel, isWeekend, monthDays, monthsInRange, parseCount, parsePpm,
-  pnlCell, pnlRangeRows, pnlRows, pnlTotals, weekdayLabel, yearToDate,
+  halfSpan, pnlBreakdown, pnlCell, pnlRangeRows, pnlRows, pnlTotals, quarterName, quarterSpan, shiftSpan, spanLabel, spanPeriod,
+  weekdayLabel, yearToDate,
 } from './pnlSheet'
 
 const auto = (case_in: number, case_out: number, ppm: number) => ({ case_in, case_out, ppm })
@@ -186,6 +187,83 @@ describe('year to date', () => {
   it('is all zeros for a year with nothing on it', () => {
     const { from, to } = yearToDate('2027-03-05')
     expect(pnlTotals(pnlRangeRows(from, to, records)).days).toBe(0)
+  })
+})
+
+describe('a span of months', () => {
+  it('runs from the first day of its first month to the last of its last', () => {
+    expect(spanPeriod({ from: '2026-01', to: '2026-03' })).toEqual({ from: '2026-01-01', to: '2026-03-31' })
+    expect(spanPeriod({ from: '2028-02', to: '2028-02' })).toEqual({ from: '2028-02-01', to: '2028-02-29' })
+  })
+
+  it('knows the quarters and halves of a year', () => {
+    expect(quarterSpan(2026, 1)).toEqual({ from: '2026-01', to: '2026-03' })
+    expect(quarterSpan(2026, 4)).toEqual({ from: '2026-10', to: '2026-12' })
+    expect(halfSpan(2026, 1)).toEqual({ from: '2026-01', to: '2026-06' })
+    expect(halfSpan(2026, 2)).toEqual({ from: '2026-07', to: '2026-12' })
+    expect(quarterName('2026-05')).toBe('Q2 2026')
+  })
+
+  it('is called by its quarter, half or year when it is one, otherwise by its months', () => {
+    expect(spanLabel(quarterSpan(2026, 3))).toBe('Q3 2026')
+    expect(spanLabel(halfSpan(2026, 2))).toBe('H2 2026')
+    expect(spanLabel({ from: '2026-01', to: '2026-12' })).toBe('2026')
+    expect(spanLabel({ from: '2026-02', to: '2026-05' })).toBe('February – May 2026')
+    expect(spanLabel({ from: '2026-02', to: '2026-04' })).toBe('February – April 2026')
+    expect(spanLabel({ from: '2026-11', to: '2027-01' })).toBe('November 2026 – January 2027')
+    expect(spanLabel({ from: '2026-07', to: '2026-07' })).toBe('July 2026')
+  })
+
+  it('steps by its own length, over a year end too', () => {
+    expect(shiftSpan(quarterSpan(2026, 1), 1)).toEqual(quarterSpan(2026, 2))
+    expect(shiftSpan(quarterSpan(2026, 4), 1)).toEqual(quarterSpan(2027, 1))
+    expect(shiftSpan(halfSpan(2026, 1), -1)).toEqual(halfSpan(2025, 2))
+    expect(shiftSpan({ from: '2026-02', to: '2026-05' }, 1)).toEqual({ from: '2026-06', to: '2026-09' })
+  })
+})
+
+describe('pnlBreakdown', () => {
+  const day = (d: string, case_in: number, case_out: number, ppm: number): PnlDayRecord =>
+    ({ day: d, auto: null, manual: { case_in, case_out, ppm } })
+  const records = [
+    day('2026-01-15', 100, 110, 500), day('2026-02-10', 200, 230, 900), day('2026-02-11', 50, 40, -100),
+    day('2026-04-01', 300, 330, 1500), day('2026-08-20', 10, 12, 40),
+  ]
+  const rows = pnlRangeRows('2026-01-01', '2026-12-31', records)
+  const line = (label: string, caseIn: number, caseOut: number, dCount: number, ppm: number, days: number, subtotal = false) =>
+    ({ label, totals: { caseIn, caseOut, dCount, ppm, days }, subtotal })
+
+  it('is nothing when neither is asked for: the period stays one line', () => {
+    expect(pnlBreakdown(rows, { quarter: false, month: false })).toEqual([])
+  })
+
+  it('lists the months that have figures', () => {
+    expect(pnlBreakdown(rows, { quarter: false, month: true })).toEqual([
+      line('January 2026', 100, 110, 10, 500, 1), line('February 2026', 250, 270, 20, 800, 2),
+      line('April 2026', 300, 330, 30, 1500, 1), line('August 2026', 10, 12, 2, 40, 1),
+    ])
+  })
+
+  it('lists the quarters that have figures', () => {
+    expect(pnlBreakdown(rows, { quarter: true, month: false })).toEqual([
+      line('Q1 2026', 350, 380, 30, 1300, 3), line('Q2 2026', 300, 330, 30, 1500, 1), line('Q3 2026', 10, 12, 2, 40, 1),
+    ])
+  })
+
+  it('with both, closes each quarter\'s months with the quarter as their subtotal', () => {
+    expect(pnlBreakdown(rows, { quarter: true, month: true }).map((l) => [l.label, l.totals.ppm, l.subtotal])).toEqual([
+      ['January 2026', 500, false], ['February 2026', 800, false], ['Q1 2026 total', 1300, true],
+      ['April 2026', 1500, false], ['Q2 2026 total', 1500, true],
+      ['August 2026', 40, false], ['Q3 2026 total', 40, true],
+    ])
+  })
+
+  it('adds up to the period whichever way it is cut', () => {
+    const whole = pnlTotals(rows)
+    for (const by of [{ quarter: true, month: false }, { quarter: false, month: true }]) {
+      const sum = pnlBreakdown(rows, by).reduce((a, l) => a + l.totals.ppm, 0)
+      expect(sum).toBe(whole.ppm)
+    }
   })
 })
 

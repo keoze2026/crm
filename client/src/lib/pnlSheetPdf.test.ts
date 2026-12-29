@@ -63,6 +63,24 @@ describe('buildPnlSheetPdf', () => {
     for (const piece of ['01-Jul-26', 'July 2026', 'TOTAL', 'Page 1 of']) expect(text).not.toContain(piece)
   })
 
+  it('lists a combined period by quarter and by month when asked, above the TOTAL', () => {
+    const records = ['2026-02', '2026-04', '2026-05'].flatMap((m) => monthDays(m).map((d) => typed(d, 1000, 1100, 5000)))
+    const rows = pnlRangeRows('2026-01-01', '2026-06-30', records)
+    const print = (quarter: boolean, month: boolean) =>
+      textOf(buildPnlSheetPdf({ from: '2026-01-01', to: '2026-06-30', rows, combined: true, breakdown: { quarter, month } }))
+
+    const byQuarter = print(true, false)
+    for (const piece of ['Q1 2026', 'Q2 2026', 'TOTAL', 'by quarter', '$140,000.00', '$305,000.00', '$445,000.00']) expect(byQuarter).toContain(piece)
+    for (const piece of ['February 2026', 'Q1 2026 total', '01-Feb-26']) expect(byQuarter).not.toContain(piece)
+
+    const byMonth = print(false, true)
+    for (const piece of ['February 2026', 'April 2026', 'May 2026', 'TOTAL', 'by month']) expect(byMonth).toContain(piece)
+    for (const piece of ['Q1 2026', 'January 2026', 'March 2026']) expect(byMonth).not.toContain(piece)
+
+    const both = print(true, true)
+    for (const piece of ['February 2026', 'Q1 2026 total', 'April 2026', 'May 2026', 'Q2 2026 total', 'TOTAL', 'by quarter and month']) expect(both).toContain(piece)
+  })
+
   it('says so when the period has no figures', () => {
     const doc = buildPnlSheetPdf({ from: '2026-01-01', to: '2026-01-31', rows: [] })
     expect(doc.getNumberOfPages()).toBe(1)
