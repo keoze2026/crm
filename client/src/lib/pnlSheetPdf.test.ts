@@ -51,6 +51,18 @@ describe('buildPnlSheetPdf', () => {
     expect(textOf(doc)).toContain(`Page 1 of ${doc.getNumberOfPages()}`)
   })
 
+  it('prints a combined period on one line: no days, no months, one page', () => {
+    const records = ['2026-07', '2026-08', '2026-09', '2026-10'].flatMap((m) => monthDays(m).map((d) => typed(d, 1000, 1100, 5000)))
+    const rows = pnlRangeRows('2026-01-01', '2026-10-31', records)
+    const doc = buildPnlSheetPdf({ from: '2026-01-01', to: '2026-10-31', rows, combined: true })
+    expect(doc.getNumberOfPages()).toBe(1)
+    const text = textOf(doc)
+    for (const piece of ['01-Jan-26 to 31-Oct-26', '123 days with figures', 'Case In', 'PPM', '123,000', '135,300', '12,300', '$615,000.00']) {
+      expect(text).toContain(piece)
+    }
+    for (const piece of ['01-Jul-26', 'July 2026', 'TOTAL', 'Page 1 of']) expect(text).not.toContain(piece)
+  })
+
   it('says so when the period has no figures', () => {
     const doc = buildPnlSheetPdf({ from: '2026-01-01', to: '2026-01-31', rows: [] })
     expect(doc.getNumberOfPages()).toBe(1)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PnlDayRecord } from '../types'
 import {
   cellChange, cellText, dayLabel, isWeekend, monthDays, monthsInRange, parseCount, parsePpm,
-  pnlCell, pnlPeriodMonths, pnlRangeRows, pnlRows, pnlTotals, weekdayLabel, yearToDate,
+  pnlCell, pnlRangeRows, pnlRows, pnlTotals, weekdayLabel, yearToDate,
 } from './pnlSheet'
 
 const auto = (case_in: number, case_out: number, ppm: number) => ({ case_in, case_out, ppm })
@@ -178,30 +178,14 @@ describe('year to date', () => {
     expect(yearToDate('2027-01-01')).toEqual({ from: '2027-01-01', to: '2027-01-01' })
   })
 
-  it('lists the months that have figures, each in full up to today', () => {
+  it('combines every day of the year so far, and nothing after today or before the year', () => {
     const { from, to } = yearToDate('2026-12-29')
-    const months = pnlPeriodMonths(from, to, records)
-    expect(months.map((m) => m.month)).toEqual(['2026-02', '2026-11', '2026-12'])
-    expect(months[0].rows).toHaveLength(28)
-    expect(months[1].rows).toHaveLength(30)
-    // December stops at today: the 30th is not on the sheet, nor in the totals.
-    expect(months[2].rows.map((r) => r.day).at(-1)).toBe('2026-12-29')
-    expect(months[2].totals).toEqual({ caseIn: 10, caseOut: 12, dCount: 2, ppm: -40.5, days: 1 })
+    expect(pnlTotals(pnlRangeRows(from, to, records))).toEqual({ caseIn: 2105, caseOut: 2303, dCount: 198, ppm: 15850.5, days: 3 })
   })
 
-  it('totals each month and the year so far', () => {
-    const months = pnlPeriodMonths('2026-01-01', '2026-12-29', records)
-    expect(months[0].totals).toEqual({ caseIn: 100, caseOut: 120, dCount: 20, ppm: 900, days: 1 })
-    expect(pnlTotals(months.flatMap((m) => m.rows))).toEqual({ caseIn: 2105, caseOut: 2303, dCount: 198, ppm: 15850.5, days: 3 })
-  })
-
-  it('agrees with the printed copy of the same period', () => {
-    const onSheet = pnlPeriodMonths('2026-01-01', '2026-12-29', records).flatMap((m) => m.rows).filter((r) => r.source !== 'empty')
-    expect(onSheet.map((r) => r.day)).toEqual(pnlRangeRows('2026-01-01', '2026-12-29', records).map((r) => r.day))
-  })
-
-  it('is empty for a year with nothing on it', () => {
-    expect(pnlPeriodMonths('2027-01-01', '2027-03-05', records)).toEqual([])
+  it('is all zeros for a year with nothing on it', () => {
+    const { from, to } = yearToDate('2027-03-05')
+    expect(pnlTotals(pnlRangeRows(from, to, records)).days).toBe(0)
   })
 })
 

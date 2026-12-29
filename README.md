@@ -42,9 +42,10 @@ The difference between the two is the **gross margin**.
   that has AHT Daily Billing records fills itself in from them; a day without (the
   months before the records were kept) is typed by hand, and any automatic figure can
   be typed over — emptying the cell puts it back. **YTD** shows the year to date
-  (1 January to today) month under month, each with its totals. **PDF** downloads the
-  sheet for any period (the one on screen by default; several months print month by month with
-  subtotals). Its own page permission (`pnl`),
+  (1 January to today) as one combined line — each figure added up, no months or days
+  listed. **PDF** downloads what is on screen for any period: a month day by day
+  (several months print month by month with subtotals), or the year to date as its one
+  combined line. Its own page permission (`pnl`),
   which is **not** in the default set: an admin grants it per user.
 - **Reports** — monthly breakdown, top buyers / campaigns / sources, and
   downloadable CSV reports.

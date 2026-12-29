@@ -9,6 +9,9 @@ import { dayLabel, pnlTotals, type PnlRow, type PnlTotals } from './pnlSheet'
  * month by month, each under its own band with its own subtotal, so five months of history
  * read as five sheets on one document.
  *
+ * `combined` prints the period on one line instead — the year to date as the page shows it:
+ * the same tiles and columns, the figures added up over every day, no months or days listed.
+ *
  * In the same light report theme as the app's other PDFs (navy head, cyan body, white
  * gridlines). Days with nothing on them are left off; they add nothing to a total.
  */
@@ -19,6 +22,8 @@ export interface PnlSheetPdfInput {
   to: string
   /** The days to print, in order — see pnlRangeRows. */
   rows: PnlRow[]
+  /** Print the period as one combined line, not day by day. */
+  combined?: boolean
 }
 
 const NAVY: [number, number, number] = [26, 54, 84]
@@ -103,7 +108,7 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(...NAVY)
   doc.text('P&L Sheet', M, 44)
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED)
-  doc.text('Daily leads in and out, and the profit', M, 58)
+  doc.text(input.combined ? 'Leads in and out, and the profit, combined for the period' : 'Daily leads in and out, and the profit', M, 58)
   doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK)
   doc.text(pnlPeriodLabel(input.from, input.to), pageW - M, 44, { align: 'right' })
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED)
@@ -122,8 +127,9 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   tile(doc, M + 3 * (w + gap), 78, w, gain ? GREEN_TILE : ROSE_TILE, gain ? GREEN : RED, 'PPM', money2(totals.ppm),
     totals.days > 0 ? `${money2(totals.ppm / totals.days)} a day on average` : 'no figures')
 
-  // The days, month by month when the period runs over more than one.
-  const months = [...new Set(input.rows.map((r) => r.day.slice(0, 7)))]
+  // The days, month by month when the period runs over more than one — or, combined, the
+  // whole period on a single line.
+  const months = input.combined ? [] : [...new Set(input.rows.map((r) => r.day.slice(0, 7)))]
   const body: RowInput[] = []
   for (const month of months) {
     const rows = input.rows.filter((r) => r.day.startsWith(month))
@@ -136,7 +142,11 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   if (input.rows.length === 0) {
     body.push([{ content: 'No figures in this period.', colSpan: 5, styles: { halign: 'center', textColor: MUTED } }])
   }
-  body.push(totalsRow('TOTAL', totals, true))
+  if (input.combined) {
+    if (input.rows.length > 0) body.push(totalsRow(pnlPeriodLabel(input.from, input.to), totals, false))
+  } else {
+    body.push(totalsRow('TOTAL', totals, true))
+  }
 
   autoTable(doc, {
     startY: 78 + 50 + 16,
@@ -158,7 +168,8 @@ export function buildPnlSheetPdf(input: PnlSheetPdfInput): jsPDF {
   const pageH = doc.internal.pageSize.getHeight()
   doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(...MUTED)
   doc.text(
-    'D Count = Case Out minus Case In  ·  PPM = client billing minus traffic source cost  ·  Amber: typed over the AHT Daily Billing figure',
+    'D Count = Case Out minus Case In  ·  PPM = client billing minus traffic source cost'
+      + (input.combined ? '' : '  ·  Amber: typed over the AHT Daily Billing figure'),
     M, Math.min(endY + 14, pageH - 24),
   )
   if (pages > 1) {

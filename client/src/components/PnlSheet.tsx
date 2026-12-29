@@ -1,15 +1,14 @@
-import { Fragment, useRef, type KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent } from 'react'
 import { api } from '../api/client'
 import { money2, num } from '../lib/format'
 import {
   PNL_FIELDS, PNL_LABELS, cellChange, cellText, dayLabel, parseField, pnlTotals, weekdayLabel,
-  type PnlCell, type PnlField, type PnlMonthGroup, type PnlRow,
+  type PnlCell, type PnlField, type PnlRow, type PnlTotals,
 } from '../lib/pnlSheet'
 import { useServerDraft } from '../lib/useServerDraft'
 import type { PnlTyped } from '../types'
-import { bandCls, cellCls, fieldCls, headCls, idxCell, isEnterSubmit, removeBtnCls, rowCls, tableCls, theadCls } from './sheet'
+import { cellCls, fieldCls, headCls, idxCell, isEnterSubmit, removeBtnCls, rowCls, tableCls, theadCls } from './sheet'
 import { RevertIcon } from './sheetIcons'
-import { formatMonth } from './MonthSelector'
 import { cx } from './ui'
 
 /**
@@ -28,17 +27,12 @@ import { cx } from './ui'
  * D COUNT is worked out (Case out − Case in) and never typed. Where a figure came from is
  * in its cell's tooltip, and one typed over the automatic figure is tinted. The slim last
  * column carries the one row action, as on the other sheets: put the automatic figures back.
- *
- * A period of several months (the year to date) is passed as `months` as well: each month
- * then sits under its own band, which carries the month's name and what it adds up to.
  */
 export default function PnlSheet({
-  rows, months, today, onChanged,
+  rows, today, onChanged,
 }: {
-  /** The rows on the sheet, one per day. */
+  /** The month's rows, one per day. */
   rows: PnlRow[]
-  /** The same rows month by month, when the sheet shows more than one month. */
-  months?: PnlMonthGroup[]
   /** The organisation's today, YYYY-MM-DD — its row is marked. */
   today: string
   onChanged: () => void
@@ -67,21 +61,7 @@ export default function PnlSheet({
           </tr>
         </thead>
         <tbody>
-          {months ? months.map((group) => (
-            <Fragment key={group.month}>
-              <tr className={bandCls}>
-                <td className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide">{formatMonth(group.month)}</td>
-                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{num(group.totals.caseIn)}</td>
-                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{num(group.totals.caseOut)}</td>
-                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{num(group.totals.dCount)}</td>
-                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{money2(group.totals.ppm)}</td>
-                <td />
-              </tr>
-              {group.rows.map((row) => (
-                <Row key={row.day} row={row} isToday={row.day === today} onChanged={onChanged} />
-              ))}
-            </Fragment>
-          )) : rows.map((row) => (
+          {rows.map((row) => (
             <Row key={row.day} row={row} isToday={row.day === today} onChanged={onChanged} />
           ))}
         </tbody>
@@ -95,6 +75,49 @@ export default function PnlSheet({
             <td className={headCls} />
           </tr>
         </tfoot>
+      </table>
+    </div>
+  )
+}
+
+/**
+ * A whole period on one line — the year to date. The same columns as the daily sheet, with
+ * the period where the day would be and each figure added up over every day in it; no
+ * months and no days are listed, as on the Complete Report. Nothing here is typed: the
+ * figures are changed on their own day, in the month's sheet.
+ */
+export function PnlCombinedSheet({ from, to, totals }: { from: string; to: string; totals: PnlTotals }) {
+  const figure = 'px-1.5 py-2 text-base font-semibold tabular-nums'
+  return (
+    <div className="overflow-x-auto">
+      <table className={cx(tableCls, 'min-w-2xl')}>
+        <colgroup>
+          <col style={{ width: '26%' }} />
+          <col style={{ width: '18%' }} />
+          <col style={{ width: '18%' }} />
+          <col style={{ width: '16%' }} />
+          <col style={{ width: '22%' }} />
+        </colgroup>
+        <thead>
+          <tr className={theadCls}>
+            <th className={headCls}>Date</th>
+            <th className={headCls} title="Leads the traffic sources sent over the period — their final count on AHT Daily Billing">Case In</th>
+            <th className={headCls} title="Leads billed to clients over the period — their final count on AHT Daily Billing">Case Out</th>
+            <th className={headCls} title="The difference: Case out − Case in">D Count</th>
+            <th className={headCls} title="The period's profit: client billing − traffic source cost">PPM</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr className={rowCls}>
+            <td className={cx(idxCell, 'whitespace-nowrap py-2 tabular-nums')}>
+              {from === to ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}`}
+            </td>
+            <td className={figure}>{num(totals.caseIn)}</td>
+            <td className={figure}>{num(totals.caseOut)}</td>
+            <td className={cx(figure, totals.dCount < 0 && 'text-red-400')}>{num(totals.dCount)}</td>
+            <td className={cx(figure, totals.ppm < 0 && 'text-red-400')}>{money2(totals.ppm)}</td>
+          </tr>
+        </tbody>
       </table>
     </div>
   )
@@ -118,11 +141,8 @@ const INVALID: Record<PnlField, string> = {
 function enterDown(e: KeyboardEvent<HTMLTableRowElement>): void {
   if (!isEnterSubmit(e)) return
   const cell = (e.target as HTMLElement).closest('td')
-  // The next line down that can be typed into: a month's band is stepped over.
-  let below: HTMLInputElement | null = null
-  for (let next = e.currentTarget.nextElementSibling; cell && next && !below; next = next.nextElementSibling) {
-    below = next.children[cell.cellIndex]?.querySelector<HTMLInputElement>('input') ?? null
-  }
+  const row = e.currentTarget
+  const below = cell ? row.nextElementSibling?.children[cell.cellIndex]?.querySelector<HTMLInputElement>('input') : null
   if (below) { below.focus(); below.select() } else (e.target as HTMLElement).blur()
 }
 
