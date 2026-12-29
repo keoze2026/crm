@@ -70,8 +70,8 @@ final class AuthMiddleware
         'portal-expenses'    => ['portal-expenses'],
         'attendance'         => ['attendance'],
         'incentives'         => ['incentives'],
-        // The P&L Sheet shows every day's profit, so only its own page opens it — not the
-        // Dashboard's permission, and not the Daily Sheet's.
+        // The P&L Sheet's figures are typed and corrected only from its own page. The
+        // Dashboard may read them (READ_GRANTS below): its P&L calendar shows the same days.
         'pnl'                => ['pnl'],
     ];
 
@@ -82,12 +82,15 @@ final class AuthMiddleware
      *  - The Staff page's overview previews the month's Top Performer from the review rows.
      *  - The Users page's "pick from the roster" list reads the staff roster.
      *  - The Incentives page picks the people for each incentive from the roster.
+     *  - The Dashboard's P&L calendar shows each day's profit as the P&L Sheet has it,
+     *    figures typed there included.
      *
      * @var array<string, array<int, string>>
      */
     private const READ_GRANTS = [
         'review-entries' => ['staff'],
         'staff'          => ['users', 'incentives'],
+        'pnl'            => ['dashboard'],
     ];
 
     public static function guard(string $method, string $path): void

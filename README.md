@@ -48,7 +48,9 @@ The difference between the two is the **gross margin**.
   screen for any period: a month day by day (several months print month by month with
   subtotals), or a combined period as its one line, listed **by quarter** and/or **by
   month** if those boxes are ticked. Its own page permission (`pnl`),
-  which is **not** in the default set: an admin grants it per user.
+  which is **not** in the default set: an admin grants it per user. The Dashboard's P&L
+  calendar shows the same days — typed figures included — so the Dashboard permission
+  may read the sheet (never write it).
 - **Reports** — monthly breakdown, top buyers / campaigns / sources, and
   downloadable CSV reports.
 - **Attendance** — daily roster, per-member summaries and break-overage reports,

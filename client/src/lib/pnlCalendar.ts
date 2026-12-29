@@ -4,6 +4,8 @@
 // buyers less what the traffic sources cost, per day. Every amount is rounded to the cent
 // once, where it is made, so a revenue − cost subtraction never prints 0.30000000000000004.
 
+import type { PnlDayRecord } from '../types'
+
 const DAY_MS = 86_400_000
 
 /** ISO day → whole days since the Unix epoch, in UTC (so DST never shifts a day). */
@@ -114,6 +116,11 @@ export interface PnlDay {
   counted: number
   answered: number
   missed: number
+  /** The P&L is a figure typed on the P&L Sheet, not revenue − cost from the billing records. */
+  typed?: boolean
+  /** The P&L Sheet's Case In and Case Out for the day, where the day comes from the sheet. */
+  caseIn?: number | null
+  caseOut?: number | null
 }
 
 /** Trend points (one per day with records) as P&L days, keyed by ISO day. */
@@ -130,6 +137,31 @@ export function pnlDays(points: { period: string; revenue: number; cost: number;
 }
 
 /** Margin as a % of revenue, null with nothing billed. */
+/**
+ * The calendar's days, taken whole from the P&L Sheet: a day's P&L is the sheet's PPM and
+ * its leads the sheet's Case Out — each the figure typed there where there is one, else the
+ * one the sheet works out from the billing records. Nothing is read from anywhere else, so
+ * the calendar and the sheet agree day for day and the month's total is the sheet's TOTAL.
+ *
+ * A day with no PPM on the sheet has no P&L to show and gets no tile figure, even when a
+ * count was typed for it. Revenue and cost are not the sheet's to give and stay zero.
+ */
+export function pnlSheetDays(sheet: PnlDayRecord[]): Map<string, PnlDay> {
+  const out = new Map<string, PnlDay>()
+  for (const { day, auto, manual } of sheet) {
+    const ppm = manual?.ppm ?? auto?.ppm ?? null
+    if (ppm === null) continue
+    const caseIn = manual?.case_in ?? auto?.case_in ?? null
+    const caseOut = manual?.case_out ?? auto?.case_out ?? null
+    const typed = manual?.ppm != null && manual.ppm !== (auto?.ppm ?? null)
+    out.set(day, {
+      day, revenue: 0, cost: 0, pnl: cents(ppm), counted: caseOut ?? 0, answered: 0, missed: 0,
+      caseIn, caseOut, ...(typed ? { typed } : {}),
+    })
+  }
+  return out
+}
+
 export const marginPct = (pnl: number, revenue: number): number | null => (revenue !== 0 ? (pnl / revenue) * 100 : null)
 
 /** A ratio per counted lead, null without leads. */

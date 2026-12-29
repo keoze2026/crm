@@ -24,7 +24,7 @@ import { useAuth } from '../auth/AuthContext'
 import { buildDayViews } from '../lib/attendanceDay'
 import { bucketLabel, shareLabel, shareOf, unitEconomics, whatChanged } from '../lib/dashboard'
 import { formatRangeLong, money, num, previousPeriod, rangeDays, todayRange } from '../lib/format'
-import { addMonths, monthBounds, monthWeeks, pnlDays, pnlLabel, pnlMoney, pnlShort, pnlStats, rangeMonth, WEEKDAYS } from '../lib/pnlCalendar'
+import { addMonths, monthWeeks, pnlLabel, pnlMoney, pnlSheetDays, pnlShort, pnlStats, rangeMonth, WEEKDAYS } from '../lib/pnlCalendar'
 import { leaveIndex, ORG_TZ } from '../lib/staff'
 import { buildTeam, clockLabel, initialsOf, lateLabel, TEAM_STATES, type TeamDepartment, type TeamPerson, type TeamState } from '../lib/teamToday'
 import { clientRevenue, lastBilledDay } from '../lib/clientRevenue'
@@ -273,8 +273,12 @@ function WhatChanged({ sentence, rows, aside, prevHead, summary, loading }: {
 
 /**
  * P&L by month as a calendar, in the look of a trading P&L ledger: one tile per day, green
- * for a day that made money and red for one that lost it, on the KPI strip's basis (revenue −
- * traffic spend). It works with the page's date range: it shows the month that holds most of
+ * for a day that made money and red for one that lost it. Every figure on it is the P&L
+ * Sheet's and nothing else is read: a day's P&L is the sheet's PPM and its leads the sheet's
+ * Case Out — typed there, or worked out there from the billing records (which is the KPI
+ * strip's basis, revenue − traffic spend) — so the calendar and the sheet agree day for day
+ * and the month's total here is the sheet's TOTAL. (The KPI strip itself still reads only
+ * the billing records.) It works with the page's date range: it shows the month that holds most of
  * the range (the first such month on a tie), and every new range moves it there again. The
  * arrows page it in between. A tile prints the figure with its cents, or "+12.4K" when the
  * calendar is too narrow for that (the tooltip has the exact amounts). Clicking a day sets
@@ -298,17 +302,12 @@ function PnlCalendar({ range, today, picked, onPick }: {
     setMonth(rangeMonth(range.from, range.to))
   }
 
-  const bounds = useMemo(() => monthBounds(month), [month])
-  const trends = useAsync(() => api.trends({ ...bounds, granularity: 'day' }), [bounds.from, bounds.to])
+  const sheet = useAsync(() => api.pnl(month), [month])
   // While another month loads, the answer on hand is the old month's: show none of it. A live
   // re-read of the same month keeps its tiles.
-  const first = trends.data?.[0]?.period
-  const stale = !!first && first.slice(0, 7) !== month
-  const pending = trends.loading || (trends.refreshing && stale)
-  const byDay = useMemo(
-    () => pnlDays((trends.data ?? []).filter((p) => p.period >= bounds.from && p.period <= bounds.to)),
-    [trends.data, bounds.from, bounds.to],
-  )
+  const sheetDays = sheet.data?.month === month ? sheet.data.days : null
+  const pending = sheetDays === null && !sheet.error
+  const byDay = useMemo(() => pnlSheetDays(sheetDays ?? []), [sheetDays])
   const stats = useMemo(() => pnlStats([...byDay.values()]), [byDay])
   const weeks = useMemo(() => monthWeeks(month), [month])
 
@@ -319,7 +318,7 @@ function PnlCalendar({ range, today, picked, onPick }: {
     <>
       <SectionHead
         title="P&L calendar"
-        info="Revenue billed less traffic spend, day by day — the basis of the figures above. Click a day to open it on the whole page."
+        info="Each day's profit and leads, straight from the P&L Sheet. Click a day to open it on the whole page."
         aside={
           <div className="flex items-center gap-1">
             <button type="button" onClick={() => setMonth(addMonths(month, -1))} className={navBtn} aria-label="Previous month" title="Previous month">
@@ -343,7 +342,7 @@ function PnlCalendar({ range, today, picked, onPick }: {
               label="Total P&L"
               value={signedMoney(stats.total)}
               valueClass={gainTone(stats.total)}
-              foot={billed ? `${plural(billed, 'billed day')} · ${num(stats.upDays)} up${stats.downDays ? ` · ${num(stats.downDays)} down` : ''}` : 'Nothing billed'}
+              foot={billed ? `${plural(billed, 'day')} · ${num(stats.upDays)} up${stats.downDays ? ` · ${num(stats.downDays)} down` : ''}` : 'No figures'}
             />
             <Figure label="Daily average" value={stats.average === null ? '—' : signedMoney(stats.average)} />
             <Figure
@@ -362,7 +361,7 @@ function PnlCalendar({ range, today, picked, onPick }: {
         )}
       </div>
 
-      {trends.error && !pending ? (
+      {sheet.error && sheetDays === null ? (
         <p className="mt-6 text-[13px] text-slate-500">The month's figures aren't available right now.</p>
       ) : (
         // A container: the tiles switch between the full figure and the short one by the
@@ -381,9 +380,15 @@ function PnlCalendar({ range, today, picked, onPick }: {
               const isToday = iso === today
               const isPicked = iso === picked
               const p = pending ? undefined : byDay.get(iso)
+              // The sheet's own figures for the day: the profit, then the leads in and out.
+              const hasOut = p?.caseOut != null
               const label = p
-                ? `${dayShort(iso)}\nP&L ${pnlMoney(p.pnl)}\nBilled ${money(p.revenue)} · traffic ${money(p.cost)}\n${plural(p.counted, 'counted lead')}`
-                : `${dayShort(iso)}${future ? '' : ' · nothing billed'}`
+                ? [
+                  dayShort(iso),
+                  `P&L ${pnlMoney(p.pnl)}${p.typed ? ' · typed on the P&L Sheet' : ''}`,
+                  [p.caseIn != null ? `${plural(p.caseIn, 'lead')} in` : null, hasOut ? `${plural(p.counted, 'lead')} out` : null].filter(Boolean).join(' · ') || null,
+                ].filter(Boolean).join('\n')
+                : `${dayShort(iso)}${future ? '' : ' · no figures'}`
               // The fill says up, down or nothing; the border says today (white) or the day
               // the page is on (blue), else it follows the fill.
               const fill = p
@@ -421,7 +426,9 @@ function PnlCalendar({ range, today, picked, onPick }: {
                       <>
                         <span className="max-w-full truncate font-figures text-[11px] font-semibold leading-none tabular-nums @lg:hidden">{pnlShort(p.pnl)}</span>
                         <span className="hidden max-w-full truncate font-figures font-semibold leading-none tabular-nums @lg:inline @lg:text-[11px] @xl:text-[12px] @2xl:text-[13px]">{pnlLabel(p.pnl)}</span>
-                        <span className="hidden max-w-full truncate text-[10px] leading-none text-slate-500 @md:inline">{plural(p.counted, 'lead')}</span>
+                        {hasOut && (
+                          <span className="hidden max-w-full truncate text-[10px] leading-none text-slate-500 @md:inline">{plural(p.counted, 'lead')}</span>
+                        )}
                       </>
                     )
                   ) : !weekend && !future ? (

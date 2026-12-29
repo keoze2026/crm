@@ -139,12 +139,14 @@ final class AuthMiddlewareApiTest extends ApiTestCase
             'staff → incentives'           => [['staff'], '/incentives?month=2026-09', false],
             'reviews → incentives'         => [['reviews'], '/incentives?month=2026-09', false],
 
-            // The P&L Sheet shows the daily profit: only its own page opens it, and it is not
-            // one of the pages a new user starts with.
+            // The P&L Sheet is typed into only from its own page, which is not one a new user
+            // starts with. The Dashboard may read it (never write it): its P&L calendar shows
+            // the same days — so a default user, who has the Dashboard, can read it too.
             'pnl → pnl'                    => [['pnl'], '/pnl?month=2026-09', true],
-            'default → pnl'                => [null, '/pnl?month=2026-09', false],
-            'dashboard → pnl'              => [['dashboard'], '/pnl?month=2026-09', false],
+            'default → pnl'                => [null, '/pnl?month=2026-09', true],
+            'dashboard → pnl'              => [['dashboard'], '/pnl?month=2026-09', true],
             'campaigns → pnl'              => [['campaigns'], '/pnl?month=2026-09', false],
+            'complete-report → pnl'        => [['complete-report'], '/pnl?month=2026-09', false],
             'pnl → analytics'              => [['pnl'], '/analytics/summary', false],
 
             'staff → staff'                => [['staff'], '/staff', true],
@@ -238,6 +240,12 @@ final class AuthMiddlewareApiTest extends ApiTestCase
         $usersOnly = self::createEnrolledUser('admin-helper', 'member', ['users']);
         $this->loginAs($usersOnly);
         $this->assertForbidden('POST /staff', $this->post('/staff', ['name' => 'Mallory'], true));
+
+        // The Dashboard reads the P&L Sheet for its calendar; it never types into it.
+        $dashboardOnly = self::createEnrolledUser('viewer', 'member', ['dashboard']);
+        $this->loginAs($dashboardOnly);
+        $this->assertAllowed('GET /pnl', $this->get('/pnl?month=2026-09', true));
+        $this->assertForbidden('PUT /pnl/{day}', $this->put('/pnl/2026-09-01', ['ppm' => 1], true));
     }
 
     public function testForbiddenRequestIsNotAudited(): void

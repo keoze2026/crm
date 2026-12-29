@@ -8,6 +8,7 @@ import {
   monthWeeks,
   perLead,
   pnlDays,
+  pnlSheetDays,
   pnlLabel,
   pnlMoney,
   pnlShort,
@@ -156,6 +157,54 @@ describe('pnlDays / pnlStats', () => {
   })
   it('has no profit factor without a losing day', () => {
     expect(pnlStats([...pnlDays([day('2026-04-01', 10, 5)]).values()]).profitFactor).toBeNull()
+  })
+})
+
+describe('pnlSheetDays', () => {
+  const auto = (case_in: number, case_out: number, ppm: number) => ({ case_in, case_out, ppm })
+  const day = (pnl: number, caseIn: number | null, caseOut: number | null, d: string, typed?: boolean) =>
+    ({ day: d, revenue: 0, cost: 0, pnl, counted: caseOut ?? 0, answered: 0, missed: 0, caseIn, caseOut, ...(typed ? { typed } : {}) })
+
+  it("takes a day's P&L and leads from the sheet's automatic figures", () => {
+    const out = pnlSheetDays([{ day: '2026-12-01', auto: auto(4000, 5026, 171299), manual: null }])
+    expect(out.get('2026-12-01')).toEqual(day(171299, 4000, 5026, '2026-12-01'))
+  })
+
+  it('takes a typed figure in place of the automatic one, cell by cell', () => {
+    const out = pnlSheetDays([{ day: '2026-12-15', auto: auto(3612, 4873, 73658), manual: { case_in: null, case_out: null, ppm: 75100 } }])
+    expect(out.get('2026-12-15')).toEqual(day(75100, 3612, 4873, '2026-12-15', true))
+  })
+
+  it('shows a day that was only ever typed, a loss included', () => {
+    const out = pnlSheetDays([{ day: '2026-02-11', auto: null, manual: { case_in: 1307, case_out: 1430, ppm: -1220.5 } }])
+    expect(out.get('2026-02-11')).toEqual(day(-1220.5, 1307, 1430, '2026-02-11', true))
+  })
+
+  it('does not call a profit typed when it is the automatic figure typed again', () => {
+    const out = pnlSheetDays([{ day: '2026-12-15', auto: auto(18, 20, 600), manual: { case_in: null, case_out: 25, ppm: 600 } }])
+    expect(out.get('2026-12-15')).toEqual(day(600, 18, 25, '2026-12-15'))
+  })
+
+  it('keeps a profit typed without its counts', () => {
+    const out = pnlSheetDays([{ day: '2026-07-01', auto: null, manual: { case_in: null, case_out: null, ppm: 900 } }])
+    expect(out.get('2026-07-01')).toEqual(day(900, null, null, '2026-07-01', true))
+  })
+
+  it('has no tile for a day without a profit on the sheet', () => {
+    expect(pnlSheetDays([{ day: '2026-02-27', auto: null, manual: { case_in: 1530, case_out: null, ppm: null } }]).size).toBe(0)
+  })
+
+  it('makes the month add up to the sheet', () => {
+    const stats = pnlStats([...pnlSheetDays([
+      { day: '2026-12-01', auto: auto(4000, 5026, 171299), manual: null },
+      { day: '2026-12-15', auto: auto(3612, 4873, 73658), manual: { case_in: null, case_out: null, ppm: 75100 } },
+      { day: '2026-12-23', auto: null, manual: { case_in: 1480, case_out: 1712, ppm: 16840 } },
+      { day: '2026-12-27', auto: null, manual: { case_in: 10, case_out: null, ppm: null } },
+    ]).values()])
+    expect(stats.total).toBe(263239)
+    expect(stats.billedDays).toBe(3)
+    expect(stats.counted).toBe(11611)
+    expect(stats.best?.day).toBe('2026-12-01')
   })
 })
 
