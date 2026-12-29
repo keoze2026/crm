@@ -156,6 +156,36 @@ export function pnlTotals(rows: PnlRow[]): PnlTotals {
   return { ...t, ppm: cents(t.ppm) }
 }
 
+// ── Year to date ──────────────────────────────────────────────────────────────
+
+/** Year to date: 1 January of `today`'s year through `today`, both ISO days. */
+export function yearToDate(today: string): { from: string; to: string } {
+  return { from: `${today.slice(0, 4)}-01-01`, to: today }
+}
+
+/** One month of a longer period on the sheet: its days and what they add up to. */
+export interface PnlMonthGroup {
+  /** "YYYY-MM". */
+  month: string
+  rows: PnlRow[]
+  totals: PnlTotals
+}
+
+/**
+ * A period as the sheet lists it, month by month. A month that has any figure is listed in
+ * full — every day of it inside the period, empty ones too, so a missing day can be typed
+ * in. A month with nothing on it at all is left out: a year to date that starts before the
+ * records do would otherwise open on months of empty lines.
+ */
+export function pnlPeriodMonths(from: string, to: string, records: PnlDayRecord[]): PnlMonthGroup[] {
+  return monthsInRange(from, to)
+    .map((month) => {
+      const rows = pnlRows(month, records).filter((r) => r.day >= from && r.day <= to)
+      return { month, rows, totals: pnlTotals(rows) }
+    })
+    .filter((group) => group.totals.days > 0)
+}
+
 // ── What is typed into a cell ─────────────────────────────────────────────────
 
 const countFmt = new Intl.NumberFormat('en-US')

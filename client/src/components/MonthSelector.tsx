@@ -47,8 +47,12 @@ const stepBtn = 'flex h-10 w-10 items-center justify-center rounded-lg border bo
 /**
  * Month picker: prev/next chevrons around a label that opens a year-stepper +
  * 12-month grid popover. Value/onChange use the "YYYY-MM" format.
+ *
+ * `label` replaces the pill's text while the page is showing something wider than the
+ * month (the P&L Sheet's year to date); no month is marked as picked then, and stepping
+ * or picking one still calls onChange as usual.
  */
-export function MonthSelector({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function MonthSelector({ value, onChange, label }: { value: string; onChange: (v: string) => void; label?: string }) {
   const [open, setOpen] = useState(false)
   // Year shown in the popover. null = follow the selected value's year, so the grid
   // opens on the current selection; the stepper below sets an explicit override.
@@ -82,11 +86,11 @@ export function MonthSelector({ value, onChange }: { value: string; onChange: (v
         onClick={() => (open ? close() : setOpen(true))}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={formatMonth(value)}
+        title={label ?? formatMonth(value)}
         className={cx(DATE_PILL, 'min-w-0 flex-1 sm:flex-none')}
       >
         <CalendarGlyph />
-        <span className="whitespace-nowrap">{formatMonthRange(value)}</span>
+        <span className="whitespace-nowrap">{label ?? formatMonthRange(value)}</span>
         <PillChevron open={open} />
       </button>
 
@@ -112,7 +116,7 @@ export function MonthSelector({ value, onChange }: { value: string; onChange: (v
           {/* Month grid */}
           <div className="grid grid-cols-3 gap-1.5">
             {MONTHS_SHORT.map((label, i) => {
-              const active = pickYear === selYear && i + 1 === selMonth
+              const active = label === undefined && pickYear === selYear && i + 1 === selMonth
               return (
                 <button
                   key={label}

@@ -41,8 +41,9 @@ The difference between the two is the **gross margin**.
   the headings of the team's Excel sheet and with a TOTAL row. A day
   that has AHT Daily Billing records fills itself in from them; a day without (the
   months before the records were kept) is typed by hand, and any automatic figure can
-  be typed over — emptying the cell puts it back. **PDF** downloads the sheet for any
-  period (the month on screen by default; several months print month by month with
+  be typed over — emptying the cell puts it back. **YTD** shows the year to date
+  (1 January to today) month under month, each with its totals. **PDF** downloads the
+  sheet for any period (the one on screen by default; several months print month by month with
   subtotals). Its own page permission (`pnl`),
   which is **not** in the default set: an admin grants it per user.
 - **Reports** — monthly breakdown, top buyers / campaigns / sources, and

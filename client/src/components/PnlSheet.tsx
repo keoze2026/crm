@@ -1,14 +1,15 @@
-import { useRef, type KeyboardEvent } from 'react'
+import { Fragment, useRef, type KeyboardEvent } from 'react'
 import { api } from '../api/client'
 import { money2, num } from '../lib/format'
 import {
   PNL_FIELDS, PNL_LABELS, cellChange, cellText, dayLabel, parseField, pnlTotals, weekdayLabel,
-  type PnlCell, type PnlField, type PnlRow,
+  type PnlCell, type PnlField, type PnlMonthGroup, type PnlRow,
 } from '../lib/pnlSheet'
 import { useServerDraft } from '../lib/useServerDraft'
 import type { PnlTyped } from '../types'
-import { cellCls, fieldCls, headCls, idxCell, isEnterSubmit, removeBtnCls, rowCls, tableCls, theadCls } from './sheet'
+import { bandCls, cellCls, fieldCls, headCls, idxCell, isEnterSubmit, removeBtnCls, rowCls, tableCls, theadCls } from './sheet'
 import { RevertIcon } from './sheetIcons'
+import { formatMonth } from './MonthSelector'
 import { cx } from './ui'
 
 /**
@@ -27,12 +28,17 @@ import { cx } from './ui'
  * D COUNT is worked out (Case out − Case in) and never typed. Where a figure came from is
  * in its cell's tooltip, and one typed over the automatic figure is tinted. The slim last
  * column carries the one row action, as on the other sheets: put the automatic figures back.
+ *
+ * A period of several months (the year to date) is passed as `months` as well: each month
+ * then sits under its own band, which carries the month's name and what it adds up to.
  */
 export default function PnlSheet({
-  rows, today, onChanged,
+  rows, months, today, onChanged,
 }: {
-  /** The month's rows, one per day. */
+  /** The rows on the sheet, one per day. */
   rows: PnlRow[]
+  /** The same rows month by month, when the sheet shows more than one month. */
+  months?: PnlMonthGroup[]
   /** The organisation's today, YYYY-MM-DD — its row is marked. */
   today: string
   onChanged: () => void
@@ -61,7 +67,21 @@ export default function PnlSheet({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {months ? months.map((group) => (
+            <Fragment key={group.month}>
+              <tr className={bandCls}>
+                <td className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide">{formatMonth(group.month)}</td>
+                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{num(group.totals.caseIn)}</td>
+                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{num(group.totals.caseOut)}</td>
+                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{num(group.totals.dCount)}</td>
+                <td className="px-2 py-1 text-[11px] font-bold tabular-nums">{money2(group.totals.ppm)}</td>
+                <td />
+              </tr>
+              {group.rows.map((row) => (
+                <Row key={row.day} row={row} isToday={row.day === today} onChanged={onChanged} />
+              ))}
+            </Fragment>
+          )) : rows.map((row) => (
             <Row key={row.day} row={row} isToday={row.day === today} onChanged={onChanged} />
           ))}
         </tbody>
@@ -98,8 +118,11 @@ const INVALID: Record<PnlField, string> = {
 function enterDown(e: KeyboardEvent<HTMLTableRowElement>): void {
   if (!isEnterSubmit(e)) return
   const cell = (e.target as HTMLElement).closest('td')
-  const row = e.currentTarget
-  const below = cell ? row.nextElementSibling?.children[cell.cellIndex]?.querySelector<HTMLInputElement>('input') : null
+  // The next line down that can be typed into: a month's band is stepped over.
+  let below: HTMLInputElement | null = null
+  for (let next = e.currentTarget.nextElementSibling; cell && next && !below; next = next.nextElementSibling) {
+    below = next.children[cell.cellIndex]?.querySelector<HTMLInputElement>('input') ?? null
+  }
   if (below) { below.focus(); below.select() } else (e.target as HTMLElement).blur()
 }
 

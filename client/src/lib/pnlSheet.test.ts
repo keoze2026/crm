@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PnlDayRecord } from '../types'
 import {
   cellChange, cellText, dayLabel, isWeekend, monthDays, monthsInRange, parseCount, parsePpm,
-  pnlCell, pnlRangeRows, pnlRows, pnlTotals, weekdayLabel,
+  pnlCell, pnlPeriodMonths, pnlRangeRows, pnlRows, pnlTotals, weekdayLabel, yearToDate,
 } from './pnlSheet'
 
 const auto = (case_in: number, case_out: number, ppm: number) => ({ case_in, case_out, ppm })
@@ -161,6 +161,47 @@ describe('pnlRangeRows', () => {
 
   it('totals the period', () => {
     expect(pnlTotals(pnlRangeRows('2026-11-01', '2026-11-30', records))).toEqual({ caseIn: 3026, caseOut: 3375, dCount: 349, ppm: 29267, days: 2 })
+  })
+})
+
+describe('year to date', () => {
+  const records: PnlDayRecord[] = [
+    { day: '2026-02-10', auto: null, manual: { case_in: 100, case_out: 120, ppm: 900 } },
+    { day: '2026-11-02', auto: { case_in: 1995, case_out: 2171, ppm: 14991 }, manual: null },
+    { day: '2026-12-29', auto: { case_in: 10, case_out: 12, ppm: -40.5 }, manual: null },
+    { day: '2026-12-30', auto: { case_in: 999, case_out: 999, ppm: 999 }, manual: null },
+    { day: '2025-12-31', auto: { case_in: 5, case_out: 5, ppm: 5 }, manual: null },
+  ]
+
+  it('runs from 1 January of the year to today', () => {
+    expect(yearToDate('2026-12-29')).toEqual({ from: '2026-01-01', to: '2026-12-29' })
+    expect(yearToDate('2027-01-01')).toEqual({ from: '2027-01-01', to: '2027-01-01' })
+  })
+
+  it('lists the months that have figures, each in full up to today', () => {
+    const { from, to } = yearToDate('2026-12-29')
+    const months = pnlPeriodMonths(from, to, records)
+    expect(months.map((m) => m.month)).toEqual(['2026-02', '2026-11', '2026-12'])
+    expect(months[0].rows).toHaveLength(28)
+    expect(months[1].rows).toHaveLength(30)
+    // December stops at today: the 30th is not on the sheet, nor in the totals.
+    expect(months[2].rows.map((r) => r.day).at(-1)).toBe('2026-12-29')
+    expect(months[2].totals).toEqual({ caseIn: 10, caseOut: 12, dCount: 2, ppm: -40.5, days: 1 })
+  })
+
+  it('totals each month and the year so far', () => {
+    const months = pnlPeriodMonths('2026-01-01', '2026-12-29', records)
+    expect(months[0].totals).toEqual({ caseIn: 100, caseOut: 120, dCount: 20, ppm: 900, days: 1 })
+    expect(pnlTotals(months.flatMap((m) => m.rows))).toEqual({ caseIn: 2105, caseOut: 2303, dCount: 198, ppm: 15850.5, days: 3 })
+  })
+
+  it('agrees with the printed copy of the same period', () => {
+    const onSheet = pnlPeriodMonths('2026-01-01', '2026-12-29', records).flatMap((m) => m.rows).filter((r) => r.source !== 'empty')
+    expect(onSheet.map((r) => r.day)).toEqual(pnlRangeRows('2026-01-01', '2026-12-29', records).map((r) => r.day))
+  })
+
+  it('is empty for a year with nothing on it', () => {
+    expect(pnlPeriodMonths('2027-01-01', '2027-03-05', records)).toEqual([])
   })
 })
 

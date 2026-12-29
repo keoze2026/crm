@@ -7,7 +7,7 @@ import { MonthSelector, currentMonth, formatMonth } from '../components/MonthSel
 import PnlSheet from '../components/PnlSheet'
 import { Badge, Button, Card, CardHeader, DownloadIcon, Modal, PageLoader } from '../components/ui'
 import { fileDateRange, money2 } from '../lib/format'
-import { monthDays, monthsInRange, pnlRangeRows, pnlRows, pnlTotals } from '../lib/pnlSheet'
+import { monthDays, monthsInRange, pnlPeriodMonths, pnlRangeRows, pnlRows, pnlTotals, yearToDate } from '../lib/pnlSheet'
 import { buildPnlSheetPdf } from '../lib/pnlSheetPdf'
 import { useAsync } from '../lib/useAsync'
 import { useOrgToday } from '../lib/useOrgToday'
@@ -21,32 +21,68 @@ import { useOrgToday } from '../lib/useOrgToday'
  * has AHT Daily Billing records fills itself in and follows that sheet live; the months
  * from before the records were kept are typed in by hand, and any figure can be typed over.
  *
- * PDF prints the sheet for any period — the month on screen unless another is picked.
+ * YTD switches the sheet to the year to date — 1 January to today, month under month, each
+ * with its own totals — and stepping or picking a month goes back to that month.
+ *
+ * PDF prints the sheet for any period — the one on screen unless another is picked.
  */
 export default function Pnl() {
   const [month, setMonth] = useState<string>(currentMonth)
+  const [ytd, setYtd] = useState(false)
   const today = useOrgToday()
-  const sheet = useAsync(() => api.pnl(month), [month])
 
-  // Only rows of the month being shown: while the next month loads, the last one's answer
-  // is still in hand and must not be laid over the new month's days.
-  const records = sheet.data?.month === month ? sheet.data.days : null
-  const rows = useMemo(() => (records ? pnlRows(month, records) : []), [month, records])
+  // The period on screen: the year to date, or the whole of the month picked.
+  const period = useMemo<Range>(() => {
+    if (ytd) return yearToDate(today)
+    const all = monthDays(month)
+    return { from: all[0], to: all[all.length - 1] }
+  }, [ytd, today, month])
+  const view = ytd ? `ytd:${period.from}:${period.to}` : month
+
+  // The server answers a month at a time, so the year to date is one request per month.
+  const sheet = useAsync(async () => {
+    const answers = await Promise.all(monthsInRange(period.from, period.to).map((m) => api.pnl(m)))
+    return { view, days: answers.flatMap((a) => a.days) }
+  }, [view])
+
+  // Only rows of the period being shown: while the next one loads, the last one's answer
+  // is still in hand and must not be laid over the new period's days.
+  const records = sheet.data?.view === view ? sheet.data.days : null
+  const months = useMemo(
+    () => (ytd && records ? pnlPeriodMonths(period.from, period.to, records) : null),
+    [ytd, period, records],
+  )
+  const rows = useMemo(
+    () => (months ? months.flatMap((m) => m.rows) : records ? pnlRows(month, records) : []),
+    [months, month, records],
+  )
   const totals = pnlTotals(rows)
-  const label = formatMonth(month)
+  const label = ytd ? `Year to date ${today.slice(0, 4)}` : formatMonth(month)
   const [exporting, setExporting] = useState(false)
 
   return (
     <div className="min-w-0">
       <PageHeader title="P&L Sheet" subtitle="Daily leads in and out, and the profit, month by month">
-        <MonthSelector value={month} onChange={setMonth} />
-        <Button variant="secondary" onClick={() => setExporting(true)} title="Download the sheet as a PDF, for this month or any period">
+        <Button
+          variant={ytd ? 'primary' : 'secondary'}
+          aria-pressed={ytd}
+          onClick={() => setYtd((on) => !on)}
+          title={ytd ? 'Showing the year to date — click to go back to the month' : 'Year to date: 1 January to today'}
+        >
+          YTD
+        </Button>
+        <MonthSelector
+          value={month}
+          onChange={(m) => { setMonth(m); setYtd(false) }}
+          label={ytd ? `${period.from} ~ ${period.to}` : undefined}
+        />
+        <Button variant="secondary" onClick={() => setExporting(true)} title="Download the sheet as a PDF, for the period on screen or any other">
           <DownloadIcon />PDF
         </Button>
       </PageHeader>
 
-      {/* Mounted per opening, so it always starts on the month the page is showing. */}
-      {exporting && <ExportDialog month={month} onClose={() => setExporting(false)} />}
+      {/* Mounted per opening, so it always starts on the period the page is showing. */}
+      {exporting && <ExportDialog period={period} onClose={() => setExporting(false)} />}
 
       {records === null && !sheet.error ? (
         <PageLoader label="Loading the P&L sheet…" />
@@ -58,6 +94,7 @@ export default function Pnl() {
               <>
                 Days with <Link to="/daily-billing" className="font-medium text-blue-400 hover:text-blue-300 hover:underline">AHT Daily Billing</Link> records
                 fill in by themselves. Type a figure to enter a day by hand or to correct one; empty the cell to put the automatic figure back. Rows save when you leave them.
+                {ytd && ' Months with no figures are left out.'}
               </>
             )}
             action={totals.days > 0 ? (
@@ -65,13 +102,18 @@ export default function Pnl() {
             ) : undefined}
           />
           <div className="p-4">
-            <PnlSheet
-              // Remount on a month change so no row keeps the previous month's draft.
-              key={month}
-              rows={rows}
-              today={today}
-              onChanged={() => sheet.reload()}
-            />
+            {months?.length === 0 ? (
+              <p className="py-6 text-center text-sm text-slate-400">No figures yet this year.</p>
+            ) : (
+              <PnlSheet
+                // Remount on a change of period so no row keeps the previous one's draft.
+                key={view}
+                rows={rows}
+                months={months ?? undefined}
+                today={today}
+                onChanged={() => sheet.reload()}
+              />
+            )}
           </div>
         </Card>
       )}
@@ -85,16 +127,13 @@ export default function Pnl() {
 const MAX_EXPORT_MONTHS = 36
 
 /**
- * Pick a period and download it as a PDF. It opens on the whole of the month on screen, and
- * the app's date pill takes it from there: a few days, or several months at once (the
- * printed copy then runs month by month). What is printed is what is saved — the figures are
+ * Pick a period and download it as a PDF. It opens on the period on screen — the month, or
+ * the year to date — and the app's date pill takes it from there: a few days, or several
+ * months at once (the printed copy then runs month by month). What is printed is what is saved — the figures are
  * read again for the period picked, not taken from the rows on screen.
  */
-function ExportDialog({ month, onClose }: { month: string; onClose: () => void }) {
-  const [range, setRange] = useState<Range>(() => {
-    const all = monthDays(month)
-    return { from: all[0], to: all[all.length - 1] }
-  })
+function ExportDialog({ period, onClose }: { period: Range; onClose: () => void }) {
+  const [range, setRange] = useState<Range>(period)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
