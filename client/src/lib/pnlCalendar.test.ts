@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { PnlDayRecord } from '../types'
 import {
   addMonths,
   comparisonWindow,
@@ -9,6 +10,8 @@ import {
   perLead,
   pnlDays,
   pnlSheetDays,
+  pnlYearMonths,
+  pnlYearStats,
   pnlLabel,
   pnlMoney,
   pnlShort,
@@ -205,6 +208,57 @@ describe('pnlSheetDays', () => {
     expect(stats.billedDays).toBe(3)
     expect(stats.counted).toBe(11611)
     expect(stats.best?.day).toBe('2026-12-01')
+  })
+})
+
+describe('the year view', () => {
+  const typedDay = (day: string, case_out: number | null, ppm: number | null): PnlDayRecord =>
+    ({ day, auto: null, manual: { case_in: null, case_out, ppm } })
+  const sheets = [
+    { month: '2026-02', days: [typedDay('2026-02-02', 1640, 9960.5), typedDay('2026-02-11', 1430, -1220.5), typedDay('2026-02-27', 99, null)] },
+    { month: '2026-06', days: [typedDay('2026-06-01', 500, -700), typedDay('2026-06-02', 400, -300.25)] },
+    { month: '2026-11', days: [{ day: '2026-11-02', auto: { case_in: 1995, case_out: 2171, ppm: 14991 }, manual: null }] },
+    { month: '2026-12', days: [] },
+  ]
+  const months = pnlYearMonths(2026, sheets)
+
+  it('has a tile for each of the twelve months, in order', () => {
+    expect(months.map((m) => m.month)).toEqual(Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`))
+  })
+
+  it("adds a month up from its days on the sheet, like the month's own calendar", () => {
+    expect(months[1]).toEqual({ month: '2026-02', pnl: 8740, counted: 3070, days: 2 })
+    expect(months[5]).toEqual({ month: '2026-06', pnl: -1000.25, counted: 900, days: 2 })
+    expect(months[10]).toEqual({ month: '2026-11', pnl: 14991, counted: 2171, days: 1 })
+    expect(months[1].pnl).toBe(pnlStats([...pnlSheetDays(sheets[0].days).values()]).total)
+  })
+
+  it('lists a month with nothing on it as empty', () => {
+    expect(months[0]).toEqual({ month: '2026-01', pnl: 0, counted: 0, days: 0 })
+    expect(months[11]).toEqual({ month: '2026-12', pnl: 0, counted: 0, days: 0 })
+  })
+
+  it('gives the year its total, its average month, and its best and worst month', () => {
+    const stats = pnlYearStats(months)
+    expect(stats.total).toBe(22730.75)
+    expect(stats.months).toBe(3)
+    expect(stats.days).toBe(5)
+    expect(stats.average).toBe(7576.92)
+    expect(stats.best?.month).toBe('2026-11')
+    expect(stats.worst?.month).toBe('2026-06')
+    expect([stats.upMonths, stats.downMonths]).toEqual([2, 1])
+  })
+
+  it('leaves empty months out of the average and out of best and worst', () => {
+    const stats = pnlYearStats(pnlYearMonths(2026, [sheets[0]]))
+    expect(stats.average).toBe(8740)
+    expect(stats.best?.month).toBe('2026-02')
+    expect(stats.worst?.month).toBe('2026-02')
+  })
+
+  it('has nothing to say about a year with no figures', () => {
+    const stats = pnlYearStats(pnlYearMonths(2025, sheets))
+    expect(stats).toMatchObject({ total: 0, months: 0, average: null, best: null, worst: null })
   })
 })
 

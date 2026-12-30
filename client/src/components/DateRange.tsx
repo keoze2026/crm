@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { daysAgo, today } from '../lib/format'
-import { Button, cx } from './ui'
+import { daysAgo, thisYearRange, today } from '../lib/format'
+import { Button, cx, Input } from './ui'
 
 export interface Range {
   from: string
@@ -49,7 +49,16 @@ const PRESETS = [
   // The whole of last month, end included — "This month" stops at today, but a finished
   // month has no reason to.
   { label: 'Last month',   range: (): Range => monthBounds(-1) },
+  // The year to date, like "This month": it stops at today.
+  { label: 'This year',    range: (): Range => thisYearRange() },
 ]
+
+/**
+ * The last entry of the list: dates of the user's own choosing, typed into (or picked in) a
+ * From and a To box. It is also what the list reads whenever the dates match none of the
+ * presets — a range clicked out on the calendar is a custom date too.
+ */
+const CUSTOM = 'Custom date'
 
 // ─── Calendar ─────────────────────────────────────────────────────────────────
 
@@ -165,6 +174,9 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
   const [hover,       setHover]       = useState('')
   const [dropPos,     setDropPos]     = useState({ top: 0, left: 0, width: 320 })
   const [presetOpen,  setPresetOpen]  = useState(false)
+  // "Custom date" was picked from the list: keep its boxes up even while the dates still
+  // happen to match a preset.
+  const [custom,      setCustom]      = useState(false)
 
   const wrapRef    = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -181,7 +193,7 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
     const margin = 8
     // Shrink to fit narrow screens so the calendar never overflows the viewport.
     const width = Math.min(320, window.innerWidth - margin * 2)
-    const estHeight = 470 // presets + calendar + footer
+    const estHeight = 530 // presets + custom date boxes + calendar + footer
     // Align under the trigger, then clamp inside the viewport horizontally.
     let left = r.left
     if (left + width > window.innerWidth - margin) left = window.innerWidth - margin - width
@@ -229,6 +241,32 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
     setDraft(range)
     setSelecting('from')
     setPresetOpen(false)
+    setCustom(false)
+  }
+
+  /** "Custom date" picked from the list: the dates stay as they are, ready to be typed over. */
+  const handleCustom = () => {
+    setCustom(true)
+    setSelecting('from')
+    setPresetOpen(false)
+  }
+
+  /**
+   * A date typed into (or picked in) one of the Custom date boxes. The other end is pulled
+   * along rather than left before the start or after the end, and the calendar turns to the
+   * month typed so the range can be seen.
+   */
+  const handleTyped = (end: 'from' | 'to', iso: string) => {
+    setSelecting('from')
+    setDraft((d) => {
+      if (end === 'from') return { from: iso, to: iso && d.to && d.to < iso ? iso : d.to }
+      return { from: iso && d.from && d.from > iso ? iso : d.from, to: iso }
+    })
+    if (iso) {
+      const shown = toDate(iso)
+      setYear(shown.getFullYear())
+      setMonth(shown.getMonth())
+    }
   }
 
   const handleApply = () => {
@@ -242,6 +280,7 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
     setSelecting('from')
     setOpen(false)
     setPresetOpen(false)
+    setCustom(false)
   }
 
   // Determine active preset label for the dropdown button
@@ -249,6 +288,8 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
     const r = p.range()
     return r.from === draft.from && r.to === draft.to
   })
+  // Custom date shows when it was picked from the list, and whenever no preset fits the dates.
+  const showCustom = custom || !activePreset
 
   // Always both ends, even for a single day ("2026-11-24 ~ 2026-11-24"), as the design shows.
   const triggerLabel = value.from ? `${value.from} ~ ${value.to || value.from}` : 'Select date range'
@@ -267,7 +308,7 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
             onClick={() => setPresetOpen((o) => !o)}
             className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm font-medium text-slate-200 hover:bg-white/[0.06]"
           >
-            <span>{activePreset?.label ?? 'Custom range'}</span>
+            <span>{showCustom ? CUSTOM : activePreset?.label}</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
               className={cx('transition-transform', presetOpen && 'rotate-180')}>
               <polyline points="6 9 12 15 18 9"/>
@@ -277,7 +318,7 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
             <div className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-xl border border-white/10 bg-[#0a0e17] shadow-lg">
               {PRESETS.map((p) => {
                 const r = p.range()
-                const active = r.from === draft.from && r.to === draft.to
+                const active = !showCustom && r.from === draft.from && r.to === draft.to
                 return (
                   <button key={p.label} onClick={() => handlePreset(r)}
                     className={cx(
@@ -288,9 +329,26 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
                   </button>
                 )
               })}
+              <button onClick={handleCustom}
+                className={cx(
+                  'w-full border-t border-white/[0.06] px-3 py-2 text-left text-sm transition-colors',
+                  showCustom ? 'bg-brand text-white' : 'text-slate-200 hover:bg-white/[0.03]',
+                )}>
+                {CUSTOM}
+              </button>
             </div>
           )}
         </div>
+
+        {/* Custom date: the two ends, typed or picked */}
+        {showCustom && (
+          <div className="mb-4 grid grid-cols-2 gap-2">
+            <Input type="date" label="From" value={draft.from} max={draft.to || undefined}
+              onChange={(e) => handleTyped('from', e.target.value)} className="px-2 tabular-nums" />
+            <Input type="date" label="To" value={draft.to} min={draft.from || undefined}
+              onChange={(e) => handleTyped('to', e.target.value)} className="px-2 tabular-nums" />
+          </div>
+        )}
 
         {/* Calendar */}
         <Calendar
@@ -324,7 +382,7 @@ export function DateRangeControl({ value, onChange, tone = 'light' }: {
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => { setDraft(value); setOpen((o) => !o) }}
+        onClick={() => { setDraft(value); setCustom(false); setOpen((o) => !o) }}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={cx(DATE_PILL, fill && 'w-full')}

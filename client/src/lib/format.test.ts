@@ -14,6 +14,7 @@ import {
   previousPeriod,
   rangeDays,
   today,
+  thisYearRange,
   todayRange,
 } from './format'
 
@@ -256,6 +257,7 @@ describe('today / todayRange / daysAgo', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 1, 28, 12))
     expect(todayRange()).toEqual({ from: '2026-02-28', to: '2026-02-28' })
+    expect(thisYearRange()).toEqual({ from: '2026-01-01', to: '2026-02-28' })
   })
 
   it('counts days back from the local today', () => {

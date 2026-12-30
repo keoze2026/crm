@@ -130,6 +130,15 @@ export function todayRange(): { from: string; to: string } {
   return { from: d, to: d }
 }
 
+/**
+ * The "This year" filter window: 1 January of the current year through today — the year to
+ * date, the way "This month" runs from the 1st to today.
+ */
+export function thisYearRange(): { from: string; to: string } {
+  const d = today()
+  return { from: `${d.slice(0, 4)}-01-01`, to: d }
+}
+
 /** N days ago as YYYY-MM-DD (local). */
 export function daysAgo(n: number): string {
   const d = new Date()

@@ -24,7 +24,9 @@ import { useAuth } from '../auth/AuthContext'
 import { buildDayViews } from '../lib/attendanceDay'
 import { bucketLabel, shareLabel, shareOf, unitEconomics, whatChanged } from '../lib/dashboard'
 import { formatRangeLong, money, num, previousPeriod, rangeDays, todayRange } from '../lib/format'
-import { addMonths, monthWeeks, pnlLabel, pnlMoney, pnlSheetDays, pnlShort, pnlStats, rangeMonth, WEEKDAYS } from '../lib/pnlCalendar'
+import {
+  addMonths, monthWeeks, pnlLabel, pnlMoney, pnlSheetDays, pnlShort, pnlStats, pnlYearMonths, pnlYearStats, rangeMonth, WEEKDAYS,
+} from '../lib/pnlCalendar'
 import { leaveIndex, ORG_TZ } from '../lib/staff'
 import { buildTeam, clockLabel, initialsOf, lateLabel, TEAM_STATES, type TeamDepartment, type TeamPerson, type TeamState } from '../lib/teamToday'
 import { clientRevenue, lastBilledDay } from '../lib/clientRevenue'
@@ -272,35 +274,210 @@ function WhatChanged({ sentence, rows, aside, prevHead, summary, loading }: {
 // ─── P&L calendar ─────────────────────────────────────────────────────────────
 
 /**
- * P&L by month as a calendar, in the look of a trading P&L ledger: one tile per day, green
- * for a day that made money and red for one that lost it. Every figure on it is the P&L
- * Sheet's and nothing else is read: a day's P&L is the sheet's PPM and its leads the sheet's
- * Case Out — typed there, or worked out there from the billing records (which is the KPI
- * strip's basis, revenue − traffic spend) — so the calendar and the sheet agree day for day
- * and the month's total here is the sheet's TOTAL. (The KPI strip itself still reads only
- * the billing records.) It works with the page's date range: it shows the month that holds most of
- * the range (the first such month on a tie), and every new range moves it there again. The
- * arrows page it in between. A tile prints the figure with its cents, or "+12.4K" when the
- * calendar is too narrow for that (the tooltip has the exact amounts). Clicking a day sets
- * the whole page to that day.
+ * P&L as a calendar, in the look of a trading P&L ledger. It opens on the year — a tile per
+ * month — and a month picked there opens that month, a tile per day; green for a month or a
+ * day that made money and red for one that lost it. Every figure on it is the P&L Sheet's
+ * and nothing else is read: a day's P&L is the sheet's PPM and its leads the sheet's Case
+ * Out — typed there, or worked out there from the billing records (which is the KPI strip's
+ * basis, revenue − traffic spend) — so the calendar and the sheet agree day for day, a
+ * month's total here is the sheet's TOTAL, and the year adds up those months. (The KPI
+ * strip itself still reads only the billing records.)
+ *
+ * It works with the page's date range: it shows the month that holds most of the range (the
+ * first such month on a tie) or that month's year, and every new range moves it there
+ * again. The arrows page it in between. A tile prints the figure with its cents, or
+ * "+12.4K" when the calendar is too narrow for that (the tooltip has the exact amounts).
+ * Clicking a day sets the whole page to that day.
  */
 function PnlCalendar({ range, today, picked, onPick }: {
-  /** The page's date range: the calendar opens on the month that holds most of it. */
+  /** The page's date range: the calendar follows the month that holds most of it. */
   range: Range
   today: string
   /** The day the page is showing, when it shows exactly one. */
   picked: string | null
   onPick: (iso: string) => void
 }) {
-  const thisMonth = today.slice(0, 7)
+  // It opens on the year — twelve months at a glance — and a month picked there opens that
+  // month's days. Both follow the page's range: every range chosen — even the same dates
+  // again, which arrive as a new object — brings the calendar back to the range's month and
+  // year after the arrows paged away, in whichever of the two views is showing.
+  const [view, setView] = useState<'year' | 'month'>('year')
   const [month, setMonth] = useState(() => rangeMonth(range.from, range.to))
-  // Follow the page's range: every range chosen — even the same dates again, which arrive as
-  // a new object — moves the calendar back to the range's month after the arrows paged away.
+  const [year, setYear] = useState(() => Number(rangeMonth(range.from, range.to).slice(0, 4)))
   const [seenRange, setSeenRange] = useState(range)
   if (seenRange !== range) {
     setSeenRange(range)
-    setMonth(rangeMonth(range.from, range.to))
+    const ofRange = rangeMonth(range.from, range.to)
+    setMonth(ofRange)
+    setYear(Number(ofRange.slice(0, 4)))
   }
+
+  return view === 'year' ? (
+    <PnlYearView year={year} today={today} onYear={setYear} onMonth={(m) => { setMonth(m); setView('month') }} />
+  ) : (
+    <PnlMonthView
+      month={month}
+      today={today}
+      picked={picked}
+      onPick={onPick}
+      onMonth={setMonth}
+      onYear={() => { setYear(Number(month.slice(0, 4))); setView('year') }}
+    />
+  )
+}
+
+const CAL_NAV = 'inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent'
+
+/** "Feb" / "February" for a "YYYY-MM". */
+const monthWord = (month: string, form: 'short' | 'long') =>
+  new Date(`${month}-01T00:00:00`).toLocaleDateString('en-US', { month: form })
+
+/**
+ * The year as a 4 by 3 grid, a tile per month: what the month's days on the P&L Sheet add
+ * up to — the same days, so the same total, as the month's own calendar. Green for a month
+ * that made money, red for one that lost it. Over the grid, the year in four figures: its
+ * total, the average month, and the best and the worst month (months with nothing on them
+ * do not count). The arrows step a year; clicking a month opens its days.
+ */
+function PnlYearView({ year, today, onYear, onMonth }: {
+  year: number
+  today: string
+  onYear: (year: number) => void
+  onMonth: (month: string) => void
+}) {
+  const thisMonth = today.slice(0, 7)
+  const thisYear = Number(today.slice(0, 4))
+  // The sheet answers a month at a time; months still to come have nothing to ask for.
+  const sheets = useAsync(async () => {
+    const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).filter((m) => m <= thisMonth)
+    const answers = await Promise.all(months.map((m) => api.pnl(m)))
+    return { year, months: answers.map((a) => ({ month: a.month, days: a.days })) }
+  }, [year, thisMonth])
+  // While another year loads, the answer on hand is the old year's: show none of it.
+  const loaded = sheets.data?.year === year ? sheets.data.months : null
+  const pending = loaded === null && !sheets.error
+  const tiles = useMemo(() => pnlYearMonths(year, loaded ?? []), [year, loaded])
+  const stats = useMemo(() => pnlYearStats(tiles), [tiles])
+
+  return (
+    <>
+      <SectionHead
+        title="P&L calendar"
+        info="Each month's profit and leads, added up from the P&L Sheet. Click a month to open its days."
+        aside={
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => onYear(year - 1)} className={CAL_NAV} aria-label="Previous year" title="Previous year">
+              {svg(<path d="m15 18-6-6 6-6" />, 15)}
+            </button>
+            <span className="min-w-[4.5rem] text-center text-sm font-semibold text-slate-50" aria-live="polite">{year}</span>
+            <button type="button" onClick={() => onYear(year + 1)} disabled={year >= thisYear} className={CAL_NAV} aria-label="Next year" title="Next year">
+              {svg(<path d="m9 18 6-6-6-6" />, 15)}
+            </button>
+          </div>
+        }
+      />
+
+      {/* The year in four figures. */}
+      <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-4">
+        {pending ? (
+          [0, 1, 2, 3].map((i) => <div key={i}><Skeleton className="h-3 w-20" /><Skeleton className="mt-2.5 h-5 w-28" /></div>)
+        ) : (
+          <>
+            <Figure
+              label="Total P&L"
+              value={signedMoney(stats.total)}
+              valueClass={gainTone(stats.total)}
+              foot={stats.months ? `${plural(stats.months, 'month')} · ${num(stats.upMonths)} up${stats.downMonths ? ` · ${num(stats.downMonths)} down` : ''}` : 'No figures'}
+            />
+            <Figure label="Monthly average" value={stats.average === null ? '—' : signedMoney(stats.average)} />
+            <Figure
+              label="Best month"
+              value={stats.best ? signedMoney(stats.best.pnl) : '—'}
+              valueClass={stats.best ? gainTone(stats.best.pnl) : undefined}
+              foot={stats.best ? monthWord(stats.best.month, 'long') : undefined}
+            />
+            <Figure
+              label="Worst month"
+              value={stats.worst ? signedMoney(stats.worst.pnl) : '—'}
+              valueClass={stats.worst && stats.worst.pnl < 0 ? 'text-red-400' : undefined}
+              foot={stats.worst ? monthWord(stats.worst.month, 'long') : undefined}
+            />
+          </>
+        )}
+      </div>
+
+      {sheets.error && loaded === null ? (
+        <p className="mt-6 text-[13px] text-slate-500">The year's figures aren't available right now.</p>
+      ) : (
+        <div className="@container mt-6">
+          <div className="grid grid-cols-4 gap-1 @md:gap-1.5">
+            {tiles.map((m) => {
+              const future = m.month > thisMonth
+              const current = m.month === thisMonth
+              const has = !pending && m.days > 0
+              const label = has
+                ? `${monthTitle(m.month)}\nP&L ${pnlMoney(m.pnl)}\n${plural(m.counted, 'lead')} out · ${plural(m.days, 'day')}`
+                : `${monthTitle(m.month)}${future || pending ? '' : ' · no figures'}`
+              const fill = has
+                ? m.pnl > 0 ? 'bg-emerald-500/15 text-emerald-400' : m.pnl < 0 ? 'bg-red-500/15 text-red-400' : 'bg-white/[0.05] text-slate-200'
+                : 'bg-white/[0.025] text-slate-500'
+              const border = current
+                ? 'border-white'
+                : has ? (m.pnl > 0 ? 'border-emerald-500/30' : m.pnl < 0 ? 'border-red-500/30' : 'border-white/[0.08]') : 'border-transparent'
+              return (
+                <button
+                  key={m.month}
+                  type="button"
+                  disabled={future}
+                  onClick={() => onMonth(m.month)}
+                  title={future ? label : `${label}\nClick to open this month`}
+                  aria-label={label.replace(/\n/g, ', ')}
+                  className={cx(
+                    'flex h-24 min-w-0 flex-col items-center justify-center gap-1.5 rounded-md border px-1 text-center transition-[filter] @md:h-[6.5rem]',
+                    fill,
+                    border,
+                    future ? 'cursor-default opacity-60' : 'hover:brightness-125',
+                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500',
+                  )}
+                >
+                  <span className="text-[11px] font-semibold leading-none text-slate-300">{monthWord(m.month, 'short')}</span>
+                  {pending ? (
+                    <span className="h-3 w-3/5 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" aria-hidden />
+                  ) : has ? (
+                    <>
+                      <span className="max-w-full truncate font-figures text-[12px] font-semibold leading-none tabular-nums @md:hidden">{pnlShort(m.pnl)}</span>
+                      <span className="hidden max-w-full truncate font-figures font-semibold leading-none tabular-nums @md:inline @md:text-[12px] @xl:text-[13px]">{pnlLabel(m.pnl)}</span>
+                      <span className="hidden max-w-full truncate text-[10px] leading-none text-slate-500 @md:inline">{plural(m.counted, 'lead')}</span>
+                    </>
+                  ) : !future ? (
+                    <span className="font-figures text-[11px] leading-none text-slate-500" aria-hidden>—</span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * One month of the calendar, a tile per day — opened from the year view, and back to it by
+ * the year button beside the arrows.
+ */
+function PnlMonthView({ month, today, picked, onPick, onMonth, onYear }: {
+  month: string
+  today: string
+  /** The day the page is showing, when it shows exactly one. */
+  picked: string | null
+  onPick: (iso: string) => void
+  onMonth: (month: string) => void
+  /** Back up to the year this month is in. */
+  onYear: () => void
+}) {
+  const thisMonth = today.slice(0, 7)
+  const setMonth = onMonth
 
   const sheet = useAsync(() => api.pnl(month), [month])
   // While another month loads, the answer on hand is the old month's: show none of it. A live
@@ -311,7 +488,7 @@ function PnlCalendar({ range, today, picked, onPick }: {
   const stats = useMemo(() => pnlStats([...byDay.values()]), [byDay])
   const weeks = useMemo(() => monthWeeks(month), [month])
 
-  const navBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent'
+  const navBtn = CAL_NAV
   const billed = stats.billedDays
 
   return (
@@ -321,6 +498,16 @@ function PnlCalendar({ range, today, picked, onPick }: {
         info="Each day's profit and leads, straight from the P&L Sheet. Click a day to open it on the whole page."
         aside={
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onYear}
+              title={`Back to ${month.slice(0, 4)}: all twelve months`}
+              aria-label={`Back to the year ${month.slice(0, 4)}`}
+              className="mr-1 inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] px-2 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              {svg(<><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>, 12)}
+              {month.slice(0, 4)}
+            </button>
             <button type="button" onClick={() => setMonth(addMonths(month, -1))} className={navBtn} aria-label="Previous month" title="Previous month">
               {svg(<path d="m15 18-6-6 6-6" />, 15)}
             </button>

@@ -162,6 +162,59 @@ export function pnlSheetDays(sheet: PnlDayRecord[]): Map<string, PnlDay> {
   return out
 }
 
+// ── The year: one tile per month ──────────────────────────────────────────────
+
+/** A month of the year view: what its days on the P&L Sheet add up to. */
+export interface PnlMonthTile {
+  /** "YYYY-MM". */
+  month: string
+  /** The month's P&L: its days' PPM added up. */
+  pnl: number
+  /** Its leads: the days' Case Out added up. */
+  counted: number
+  /** Days with a P&L on the sheet; 0 for a month with nothing on it. */
+  days: number
+}
+
+/**
+ * The twelve months of a year, each added up from its days on the P&L Sheet — the same
+ * days, and so the same totals, as the month's own calendar. A month the sheet sent
+ * nothing for is still listed, with no days.
+ */
+export function pnlYearMonths(year: number, sheets: { month: string; days: PnlDayRecord[] }[]): PnlMonthTile[] {
+  const byMonth = new Map(sheets.map((s) => [s.month, s.days]))
+  return Array.from({ length: 12 }, (_, i) => {
+    const month = `${year}-${String(i + 1).padStart(2, '0')}`
+    const stats = pnlStats([...pnlSheetDays(byMonth.get(month) ?? []).values()])
+    return { month, pnl: stats.total, counted: stats.counted, days: stats.billedDays }
+  })
+}
+
+/**
+ * The year in four figures: its total, the average month, and the best and the worst month.
+ * Only months that have figures count — an empty month is not a month that made nothing.
+ */
+export function pnlYearStats(months: PnlMonthTile[]) {
+  const live = months.filter((m) => m.days > 0)
+  const total = cents(live.reduce((s, m) => s + m.pnl, 0))
+  let best: PnlMonthTile | null = null
+  let worst: PnlMonthTile | null = null
+  for (const m of live) {
+    if (!best || m.pnl > best.pnl) best = m
+    if (!worst || m.pnl < worst.pnl) worst = m
+  }
+  return {
+    total,
+    months: live.length,
+    days: live.reduce((s, m) => s + m.days, 0),
+    average: live.length ? cents(total / live.length) : null,
+    best,
+    worst,
+    upMonths: live.filter((m) => m.pnl > 0).length,
+    downMonths: live.filter((m) => m.pnl < 0).length,
+  }
+}
+
 export const marginPct = (pnl: number, revenue: number): number | null => (revenue !== 0 ? (pnl / revenue) * 100 : null)
 
 /** A ratio per counted lead, null without leads. */
